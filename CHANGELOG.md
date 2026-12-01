@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.9.1 — 2026-12-01
+
+- Cards now choose their layout from their own width instead of the viewport width. Between roughly 1100px and 1300px the aircraft-type list could no longer fit three columns, so a column's count squeezed against the next column's type name; the card now moves the donut above a two-column list before that happens. The 航司机型 header could also be squeezed into two lines, so the card now takes the full row (and the 航空公司 card with it) just before the title, airline, count, dropdown and tabs stop fitting on one line. Both decisions re-run on resize, on tab/airline switches and on list expand/collapse, and the mobile breakpoint is untouched.
+
 ## 2.9.0 — 2026-11-27
 
 - The photo timeline now aggregates by year as well as by month: “by upload month / by shot month / by upload year / by shot year”. Year mode keeps empty years on the axis so the line stays continuous, and clicking a year filters the gallery to that whole year (clicking a month still filters that single month).
