@@ -52,12 +52,36 @@ Do not commit `site/` to `main`. Verify the install page and `assets/jp-stats.us
 
 ## 5. Greasy Fork
 
+Manual route:
+
 1. Open https://greasyfork.org/zh-CN/scripts/605109/versions/new
 2. Upload `dist/jp-stats.greasyfork.user.js`
 3. Fill the changelog
 4. Submit
 
-If browser automation is unavailable, `tools/publish/greasyfork-safari.js` can write the code into the form from an already logged-in Safari session. Login/2FA must be completed by the owner.
+Automated route (`tools/publish/gf-cdp/`): drives the form over the Chrome DevTools
+protocol in a dedicated browser profile, so no Apple Events permission is needed.
+
+```bash
+# one-time: launch a dedicated profile and log in to Greasy Fork in that window
+"/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" \
+  --user-data-dir="$HOME/.gf-edge" --remote-debugging-port=9222 \
+  --remote-allow-origins=* --no-sandbox --disable-gpu \
+  --no-first-run --no-default-browser-check https://greasyfork.org/zh-CN/users/sign_in
+
+# save the session so it survives browser restarts (~/.gf-edge-session.json, 0600)
+node tools/publish/gf-cdp/upload.mjs --snapshot 605109
+
+# every release after that
+node tools/publish/gf-cdp/upload.mjs dist/jp-stats.greasyfork.user.js 605109 "changelog text"
+```
+
+`--check` prints `SIGNED-IN` / `NOT-SIGNED-IN`, `--dry` fills the form without
+submitting. The session cookie is a browser session cookie, so it is snapshotted
+to `~/.gf-edge-session.json` (outside the repo) and re-injected on each run.
+
+`tools/publish/greasyfork-safari.js` is the older Safari JXA helper; it only works
+in a shell that already holds the macOS Automation grant for Safari.
 
 Verify the installed asset returns the new `@version`:
 

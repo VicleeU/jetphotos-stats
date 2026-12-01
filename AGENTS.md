@@ -44,7 +44,7 @@ See `tools/qa/checklist.md` for the manual regression checklist.
 Follow `RELEASE.md`. Version numbers live in `tools/build-dist.py`. Publishing to GitHub, Pages or Greasy Fork requires the owner's approval and login; never store credentials or tokens in the repository.
 
 - GitHub push may need a proxy and HTTP/1.1.
-- Greasy Fork has no public API. Use the browser and let the owner complete login/2FA. A Safari JXA helper is in `tools/publish/greasyfork-safari.js`.
+- Greasy Fork has no public API. The owner completes login once in the dedicated profile; after that `tools/publish/gf-cdp/upload.mjs` submits new versions over CDP. `tools/publish/greasyfork-safari.js` (Safari JXA) only works where the shell already holds the Automation grant.
 - The 2.7.0 random spotlight has two browser-only FR24 options: an optional unpacked Chrome/Edge companion in `extension/` (offscreen popup, minimized after a successful lookup) and the userscript companion popup fallback. Bookmarklet-only installs intentionally show the photo + a direct FR24 link.
 - FR24 position from the companion is the search-API position (about 11 km precision), not a paid FR24 API feed.
 - Greasy Fork rejects code with any line longer than 5000 characters containing `function`; the `jp-stats.greasyfork.user.js` build splits the embedded dashboard string for this reason.
