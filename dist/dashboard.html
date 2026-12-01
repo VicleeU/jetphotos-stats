@@ -234,6 +234,19 @@ main{max-width:1320px;margin:0 auto;padding:calc(var(--nav-h) + 26px) 22px 40px}
 .pie-items .pie-picked{background:rgba(var(--accent-rgb),0.10);border-color:rgba(var(--accent-rgb),0.33)}
 @media (max-width:760px){.card.wide-card{height:500px}.wide-card .pie-row{flex-direction:column;align-items:stretch;gap:12px;height:auto}.wide-card .pie-chart{width:190px;height:190px;align-self:center}.wide-card .pie-items,.wide-card .pie-items.maker-items{grid-template-columns:repeat(2,minmax(0,1fr));height:auto;max-height:180px}.wide-card .bar-row{grid-template-columns:minmax(70px,90px) 1fr 42px;gap:6px}}
 @media (max-width:760px){.cat-stats{grid-template-columns:1fr}.cat-donut{width:170px;height:170px}}
+/* 卡片按自身宽度切到窄屏排布：列表放不下时改成甜甜圈在上、列表分两列，
+   航司机型的标题栏一行放不下时让整张卡独占一行，避免数字压到机型名、标题栏挤成两行 */
+@media (min-width:761px){
+  .card.wide-card.is-compact{height:auto}
+  .wide-card.is-compact .pie-row{flex:none;height:auto;flex-direction:column;align-items:stretch;gap:14px;overflow:visible}
+  .wide-card.is-compact .pie-chart{width:200px;height:200px;align-self:center}
+  .wide-card.is-compact .pie-items,.wide-card.is-compact .pie-items.maker-items{grid-template-columns:repeat(2,minmax(0,1fr));height:auto;max-height:none;flex:none;overflow:visible;column-gap:26px}
+  .wide-card.is-compact .bar-row{grid-template-columns:minmax(92px,130px) minmax(120px,1fr) 48px;gap:10px;padding-right:12px}
+  .wide-card.is-compact .wide-card-foot{margin-top:10px}
+  .card.is-compact{grid-column:span 12}
+  #cardAirline.is-compact{height:auto}
+  #cardAirlineTypes.is-compact{height:auto}
+}
 html.theme-fr24 .cat-item{background:#fff;border-color:var(--line);border-radius:8px}
 .legend{flex:1;min-width:200px;display:flex;flex-direction:column;gap:5px}
 .lg-row{display:flex;align-items:center;gap:9px;font-size:12px;color:var(--ink2);padding:4px 8px;border-radius:7px;cursor:pointer;border:1px solid transparent}
@@ -2838,6 +2851,8 @@ function naturalHeight(el) {
 }
 function fitExpandHeight(panel, fixedH) {
   if (!panel || !fixedH) return;
+  var host = panel.closest('.card');
+  if (host && host.classList.contains('is-compact')) { panel.style.maxHeight = ''; panel.style.overflowY = ''; return; }
   panel.style.maxHeight = 'none';
   panel.style.overflowY = '';
   requestAnimationFrame(function () {
@@ -2854,6 +2869,8 @@ function fitExpandHeight(panel, fixedH) {
 }
 function fitExpand(panel, refCard) {
   if (!panel) return;
+  var host = panel.closest('.card');
+  if (host && host.classList.contains('is-compact')) { panel.style.maxHeight = ''; panel.style.overflowY = ''; return; }
   panel.style.maxHeight = 'none';
   panel.style.overflowY = '';
   requestAnimationFrame(function () {
@@ -2985,6 +3002,8 @@ function renderBars(el, data, total, color, filterKey, labelFn, more) {
     var v = row.dataset.v;
     bindAction(row, function () { setFilter(filterKey, state[filterKey] === v ? '' : v); scrollToGallery(); });
   });
+  // 列表内容变了（切换页签、展开/收起、换航司），行宽要重新判断是否需要窄屏排布
+  scheduleCardLayout();
 }
 function isCode(k) { return /^[A-Z0-9]{3,4}$/.test(k); }
 function airportLabel(d) {
@@ -3646,6 +3665,8 @@ function renderAirlineTypes() {
     selEl.value = state.airline || '';
   }
   syncAtTabs();
+  // 航司名和「N 张」会改变标题栏宽度，重新判断一行是否放得下
+  scheduleCardLayout();
   if (!rank.length) {
     el.innerHTML = '<div class="tp-empty">该航司暂无照片</div>';
     el.style.maxHeight = ''; el.style.overflowY = '';
@@ -3765,6 +3786,7 @@ function renderAllCharts() {
   renderLocks();
   bindHoverPops();
   if (window.__globeRefresh) window.__globeRefresh();
+  scheduleCardLayout();
 }
 
 /* ---------- filters & gallery ---------- */
@@ -4064,6 +4086,75 @@ function scheduleFilterLayout() {
   clearTimeout(filterLayoutTimer);
   filterLayoutTimer = setTimeout(layoutFilters, 60);
 }
+/* ---------- 按卡片自身宽度决定排布 ----------
+   .bar-row 三列（标签 / 柱条 / 数值）的最小宽度是 82+140+50，加 2×8 间距和 16 内边距 = 304。
+   列表容器变窄时 grid 的 1fr 列仍会缩到比这更小，数值就会挤进右侧邻列、
+   压在上一个格子的机型名上；标题栏则在控件放不下时被挤成两行。
+   这里按卡片自己的宽度提前切到窄屏排布，而不是等视口窄到 760px。 */
+var cardLayoutTimer = 0;
+var WIDE_BAR_MIN = 304;   // 单行最小宽度
+var WIDE_COL_GAP = 14;    // .pie-items 列间距
+var WIDE_DONUT = 244;     // 甜甜圈宽 220 + 与列表间距 24
+var CARD_PAD_X = 40;      // .card 左右内边距
+function chartsGrid() {
+  // 页面里有两个 .charts（隐藏的 spotlight 区块排在前面），必须取卡片真正所在的栅格
+  var at = $('cardAirlineTypes');
+  if (at && at.parentElement) return at.parentElement;
+  return document.querySelector('.charts:not(.spotlight-block)');
+}
+function gridSpanWidth(n) {
+  var charts = chartsGrid();
+  if (!charts || !charts.clientWidth) return 0;
+  var col = (charts.clientWidth - 11 * WIDE_COL_GAP) / 12;
+  return n * col + (n - 1) * WIDE_COL_GAP;
+}
+function atHeaderNeed() {
+  var card = $('cardAirlineTypes');
+  var h = card && card.querySelector('.card-h');
+  if (!h) return 0;
+  var sum = 3 * 10 + CARD_PAD_X; // 四个控件之间的间距 + 卡片内边距
+  [h.querySelector('h3'), $('atAirline'), $('atScope'), h.querySelector('.at-right')].forEach(function (el) {
+    if (el) sum += Math.max(el.scrollWidth, el.offsetWidth);
+  });
+  return sum;
+}
+function syncCompactCards() {
+  var charts = chartsGrid();
+  // 数据未到 / 容器还没显示时宽度是 0，此时判断没有意义，等下一次布局
+  if (!charts || !charts.clientWidth) return;
+  [].forEach.call(document.querySelectorAll('.card.wide-card'), function (card) {
+    var list = card.querySelector('.pie-items');
+    var row = list && list.querySelector('.bar-row');
+    if (!row) return;
+    var on = card.classList.contains('is-compact');
+    if (!on) {
+      // 直接用真实的一行判断：内容宽度超过自身格子宽，就是数值要压到邻列的临界点
+      if (row.scrollWidth > row.clientWidth + 1) {
+        card.classList.add('is-compact');
+        list.style.maxHeight = '';
+        list.style.overflowY = '';
+      }
+      return;
+    }
+    var need = 3 * WIDE_BAR_MIN + 2 * WIDE_COL_GAP + WIDE_DONUT;
+    if (card.clientWidth - CARD_PAD_X > need + 30) card.classList.remove('is-compact');
+  });
+  var at = $('cardAirlineTypes');
+  if (at) {
+    var need = atHeaderNeed();
+    var spanInner = gridSpanWidth(7) - CARD_PAD_X;
+    var stacked = at.classList.contains('is-compact');
+    // 留 20px 死区，避免滚动条出现时来回切换
+    var stack = stacked ? spanInner < need + 26 : spanInner < need + 6;
+    at.classList.toggle('is-compact', stack);
+    var al = $('cardAirline');
+    if (al) al.classList.toggle('is-compact', stack);
+  }
+}
+function scheduleCardLayout() {
+  clearTimeout(cardLayoutTimer);
+  cardLayoutTimer = setTimeout(syncCompactCards, 60);
+}
 if (filterToggle) filterToggle.addEventListener('click', function () {
   if (filterCollapsed) {
     filterCollapsed = false;
@@ -4089,7 +4180,9 @@ window.addEventListener('scroll', function () {
   setFilterToggleLabel();
 }, { passive: true });
 window.addEventListener('resize', scheduleFilterLayout);
+window.addEventListener('resize', scheduleCardLayout);
 window.addEventListener('load', scheduleFilterLayout);
+window.addEventListener('load', scheduleCardLayout);
 $('emptyReset').addEventListener('click', resetAll);
 $('moreBtn').addEventListener('click', function () { state.shown += 60; renderGrid(); });
 $('grid').addEventListener('click', function (e) {
