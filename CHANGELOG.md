@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.9.6 — 2026-12-03
+
+- The timeline now defaults to the shot-date (拍摄) field instead of upload date, and within the field toggle the 拍摄 button sits on the left with 上传 on the right, matching the new default.
+
 ## 2.9.5 — 2026-12-03
 
 - Removed the bar strip between the timeline line chart and the ranking: the card is now just the line chart over the expandable ranking.

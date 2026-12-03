@@ -1244,8 +1244,8 @@ html.theme-fr24 .spot-next:hover{background:#ffd83d;border-color:#ffd83d}
             <button type="button" data-grain="year" title="按年统计">年</button>
           </div>
           <div class="tl-toggle" id="tlField" role="group" aria-label="统计口径">
-            <button type="button" data-field="uploaded" class="on" title="按上传时间统计">上传</button>
-            <button type="button" data-field="date" title="按拍摄时间统计">拍摄</button>
+            <button type="button" data-field="date" class="on" title="按拍摄时间统计">拍摄</button>
+            <button type="button" data-field="uploaded" title="按上传时间统计">上传</button>
           </div>
         </div>
       </div>
@@ -3410,7 +3410,7 @@ function renderMakers() {
   });
 }
 
-var tlMode = 'uploaded', tlGrain = 'month';
+var tlMode = 'date', tlGrain = 'month';
 function tlField(mode) { return mode === 'date' ? 'date' : 'uploaded'; }
 function periodKey(d, grain) {
   if (!d) return '';
@@ -3616,7 +3616,7 @@ function renderTimeline() {
   renderTlRank(field, tlGrain, series);
 }
 var tlRankExpanded = false;
-var tlLast = { field: 'uploaded', grain: 'month', series: [] };
+var tlLast = { field: 'date', grain: 'month', series: [] };
 function tlRankScope(field, grain) {
   return (field === 'date' ? '拍摄' : '上传') + '最多的' + (grain === 'year' ? '年份' : (grain === 'day' ? '日期' : '月份'));
 }
