@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.9.5 — 2026-12-03
+
+- Removed the bar strip between the timeline line chart and the ranking: the card is now just the line chart over the expandable ranking.
+- The random photo now shows the untouched original image — the darkening gradient overlay on the photo is gone; the registration/likes badges keep their own translucent backdrops.
+- Every vertical scrollbar (page and inside cards) is now nearly invisible: transparent track and a faint translucent thumb that becomes clearly visible only on hover, in both dark and FR24 light themes.
+
 ## 2.9.4 — 2026-12-03
 
 - The timeline card is now a fixed-height column: header, line chart, a one-row distribution bar strip and the ranking stay in place at any size. When there are more dates than fit, the ranking shows only the rows that fit and a dashed footer (其他 N 个日期 · 点击展开完整列表) expands the list in place — the card keeps its height and the full ranking scrolls inside it, with a ▲ 收起列表 footer to fold it back. The visible row count is measured from the real layout, so it adapts to width and switches cleanly when the grain or field changes.
