@@ -281,8 +281,12 @@ html.theme-fr24 .cat-item{background:#fff;border-color:var(--line);border-radius
 .tl-toggle{margin-left:auto;display:flex;gap:4px;border-radius:999px}
 .tl-toggle button{font-family:var(--mono);font-size:10.5px;letter-spacing:.08em;background:#16181b;border:1px solid var(--line);color:var(--ink3);padding:4px 12px;border-radius:999px}
 .tl-toggle button.on{color:var(--cyan);border-color:rgba(var(--accent-rgb),0.33);background:rgba(var(--accent-rgb),0.07)}
-#tlToggle{flex-wrap:wrap;justify-content:flex-end}
-#tlToggle button{padding:4px 10px}
+.tl-ctl{margin-left:auto;display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.tl-ctl .tl-toggle{margin-left:0;flex-wrap:wrap;justify-content:flex-end}
+.tl-ctl .tl-toggle button{padding:4px 10px}
+#tlGrain button{min-width:34px;padding:4px 8px}
+#tlField{gap:4px;padding-left:9px;border-left:1px solid var(--line2)}
+html.theme-fr24 #tlField{border-left-color:#5a636c}
 .tl-wrap{position:relative}
 .tl-wrap svg{display:block;width:100%}
 .tl-tip{position:absolute;pointer-events:auto;cursor:pointer;background:#16191df2;border:1px solid var(--line2);border-radius:8px;padding:7px 11px;font-family:var(--mono);font-size:11px;color:var(--ink);opacity:0;transition:opacity .15s;white-space:nowrap;z-index:5;box-shadow:0 6px 20px #0008}
@@ -581,6 +585,7 @@ main{max-width:1360px;padding:calc(var(--nav-h) + 30px) 24px 48px}
   .ds-actions .btn{padding:7px 12px;font-size:11.5px}
   .card-h{flex-wrap:wrap;row-gap:6px}
   .tl-toggle{margin-left:0}
+  .tl-ctl{margin-left:0;gap:6px}
   .ticker-label{display:none}
   .sec-head h2{font-size:30px}
 }
@@ -1208,12 +1213,17 @@ html.theme-fr24 .spot-next:hover{background:#ffd83d;border-color:#ffd83d}
       </div>
     </div>
     <div class="card span12" id="cardTimeline">
-      <div class="card-h"><h3>上传时间线</h3><span class="en">UPLOAD TIMELINE</span>
-        <div class="tl-toggle" id="tlToggle">
-          <button type="button" data-field="uploaded" data-grain="month" class="on">按上传月</button>
-          <button type="button" data-field="date" data-grain="month">按拍摄月</button>
-          <button type="button" data-field="uploaded" data-grain="year">按上传年</button>
-          <button type="button" data-field="date" data-grain="year">按拍摄年</button>
+      <div class="card-h"><h3>时间线</h3><span class="en">TIMELINE</span>
+        <div class="tl-ctl">
+          <div class="tl-toggle" id="tlGrain" role="group" aria-label="时间粒度">
+            <button type="button" data-grain="day" title="按日统计">日</button>
+            <button type="button" data-grain="month" class="on" title="按月统计">月</button>
+            <button type="button" data-grain="year" title="按年统计">年</button>
+          </div>
+          <div class="tl-toggle" id="tlField" role="group" aria-label="统计口径">
+            <button type="button" data-field="uploaded" class="on" title="按上传时间统计">上传</button>
+            <button type="button" data-field="date" title="按拍摄时间统计">拍摄</button>
+          </div>
         </div>
       </div>
       <div class="tl-wrap" id="tlWrap"><div class="tl-tip" id="tlTip"></div></div>
@@ -3382,8 +3392,11 @@ function periodKey(d, grain) {
   if (!d) return '';
   var s = String(d);
   if (!/^\d{4}/.test(s)) return '';
-  return grain === 'year' ? s.slice(0, 4) : (s.length >= 7 ? s.slice(0, 7) : '');
+  if (grain === 'year') return s.slice(0, 4);
+  if (grain === 'day') return s.length >= 10 ? s.slice(0, 10) : '';
+  return s.length >= 7 ? s.slice(0, 7) : '';
 }
+function pad2(n) { return String(n).padStart(2, '0'); }
 function buildSeries(field, grain) {
   var counts = {}, keys = [];
   PHOTOS.forEach(function (p) {
@@ -3401,10 +3414,20 @@ function buildSeries(field, grain) {
     return out;
   }
   var start = keys[0], end = keys[keys.length - 1];
+  if (grain === 'day') {
+    var t = Date.UTC(+start.slice(0, 4), +start.slice(5, 7) - 1, +start.slice(8, 10));
+    var tEnd = Date.UTC(+end.slice(0, 4), +end.slice(5, 7) - 1, +end.slice(8, 10));
+    for (var guard = 0; t <= tEnd && guard < 20000; t += 86400000, guard++) {
+      var dt = new Date(t);
+      var dk = dt.getUTCFullYear() + '-' + pad2(dt.getUTCMonth() + 1) + '-' + pad2(dt.getUTCDate());
+      out.push({ k: dk, n: counts[dk] || 0 });
+    }
+    return out;
+  }
   var y = +start.slice(0, 4), m = +start.slice(5, 7);
   var ey = +end.slice(0, 4), em = +end.slice(5, 7);
   while (y < ey || (y === ey && m <= em)) {
-    var k = y + '-' + String(m).padStart(2, '0');
+    var k = y + '-' + pad2(m);
     out.push({ k: k, n: counts[k] || 0 });
     m++; if (m > 12) { m = 1; y++; }
   }
@@ -3416,7 +3439,9 @@ function renderTimeline() {
   var series = buildSeries(field, tlGrain);
   var old = wrap.querySelector('svg'); if (old) old.remove();
   if (!series.length) return;
-  var isYear = tlGrain === 'year';
+  var isYear = tlGrain === 'year', isDay = tlGrain === 'day';
+  var unit = isYear ? '每年' : (isDay ? '每天' : '每月');
+  var what = field === 'date' ? '拍摄' : '上传';
   var W = Math.max(320, wrap.clientWidth), H = 210, padL = 40, padR = 14, padT = 16, padB = 26;
   var maxN = Math.max.apply(null, series.map(function (s) { return s.n; })) || 1;
   var iw = W - padL - padR, ih = H - padT - padB;
@@ -3435,28 +3460,66 @@ function renderTimeline() {
       '<text x="' + (padL - 7) + '" y="' + (yy + 3.5) + '" text-anchor="end" font-size="9.5" fill="' + (themeIsFr24() ? '#7d858e' : '#6d746f') + '" font-family="IBM Plex Mono,monospace">' + v + '</text>';
   }
   var xl = '';
-  var lblStep = 1;
+  var lblStep = 1, dayMode = '';
   if (isYear) lblStep = Math.max(1, Math.ceil(series.length / Math.max(2, Math.floor(iw / 30))));
+  else if (isDay) {
+    dayMode = series.length <= 45 ? 'day' : (series.length <= 420 ? 'month' : 'year');
+    if (dayMode === 'day') lblStep = Math.max(1, Math.ceil(series.length / Math.max(2, Math.floor(iw / 44))));
+  }
+  var marks = [];
   series.forEach(function (s, i) {
-    if (isYear ? (i % lblStep === 0 || i === series.length - 1) : (s.k.slice(5) === '01' || i === 0)) {
-      var atEdge = isYear && i === series.length - 1 && i > 0;
-      xl += '<text x="' + (atEdge ? W - padR : X(i)) + '" y="' + (H - 8) + '" text-anchor="' + (atEdge ? 'end' : 'middle') + '" font-size="9.5" fill="' + (themeIsFr24() ? '#7d858e' : '#6d746f') + '" font-family="IBM Plex Mono,monospace">' + (isYear ? s.k : s.k.slice(0, 4)) + '</text>';
-      xl += '<line x1="' + X(i) + '" y1="' + padT + '" x2="' + X(i) + '" y2="' + (padT + ih) + '" stroke="' + (themeIsFr24() ? '#dfe3e7' : '#2a3036') + '" stroke-dasharray="3 4"/>';
+    var show = false, txt = '', atEdge = false;
+    if (isYear) {
+      show = i % lblStep === 0 || i === series.length - 1;
+      txt = s.k; atEdge = i === series.length - 1 && i > 0;
+    } else if (isDay) {
+      if (dayMode === 'day') {
+        show = i % lblStep === 0 || i === series.length - 1;
+        txt = s.k.slice(5); atEdge = i === series.length - 1 && i > 0;
+      } else if (dayMode === 'month') {
+        show = s.k.slice(8) === '01' || i === 0;
+        txt = s.k.slice(2, 7);
+      } else {
+        show = s.k.slice(5) === '01-01' || i === 0;
+        txt = s.k.slice(0, 4);
+      }
+    } else {
+      show = s.k.slice(5) === '01' || i === 0;
+      txt = s.k.slice(0, 4);
     }
+    if (show) marks.push({ i: i, txt: txt, atEdge: atEdge });
   });
-  var dots = series.map(function (s, i) {
+  var minGap = dayMode === 'day' ? 42 : 30;
+  if (marks.length > 1 && marks[marks.length - 1].atEdge) {
+    marks = marks.filter(function (m, k) {
+      if (k === marks.length - 1) return true;
+      return (W - padR) - X(m.i) >= minGap + 6;
+    });
+  }
+  marks.forEach(function (m) {
+    xl += '<text x="' + (m.atEdge ? W - padR : X(m.i)) + '" y="' + (H - 8) + '" text-anchor="' + (m.atEdge ? 'end' : 'middle') + '" font-size="9.5" fill="' + (themeIsFr24() ? '#7d858e' : '#6d746f') + '" font-family="IBM Plex Mono,monospace">' + m.txt + '</text>';
+    xl += '<line x1="' + X(m.i) + '" y1="' + padT + '" x2="' + X(m.i) + '" y2="' + (padT + ih) + '" stroke="' + (themeIsFr24() ? '#dfe3e7' : '#2a3036') + '" stroke-dasharray="3 4"/>';
+  });
+  function tlDotAt(s, i) {
     var on = state.month && s.k === state.month && state.monthField === field;
     return '<circle cx="' + X(i) + '" cy="' + Y(s.n) + '" r="' + (on ? 3.6 : 2.4) + '" fill="' + (on ? themeAccent() : (themeIsFr24() ? '#ffffff' : '#141619')) + '" stroke="' + themeAccent() + '" stroke-width="1.4"/>';
-  }).join('');
+  }
+  var dotCap = isDay ? 200 : 500;
+  var dots = series.length <= dotCap
+    ? series.map(tlDotAt).join('')
+    : series.map(function (s, i) { return (state.month && s.k === state.month && state.monthField === field) ? tlDotAt(s, i) : ''; }).join('');
+  var dense = isDay && series.length > 180;
+  var fillOp = dense ? '.16' : '.34';
+  var lw = dense ? '1.3' : '2';
   var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" role="img" aria-label="' +
-    (isYear ? (field === 'date' ? '每年拍摄数量时间线' : '每年上传数量时间线') : (field === 'date' ? '每月拍摄数量时间线' : '每月上传数量时间线')) + '">' +
-    '<defs><linearGradient id="tlg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + themeAccent() + '" stop-opacity=".34"/><stop offset="1" stop-color="' + themeAccent() + '" stop-opacity="0"/></linearGradient></defs>' +
+    unit + what + '数量时间线">' +
+    '<defs><linearGradient id="tlg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + themeAccent() + '" stop-opacity="' + fillOp + '"/><stop offset="1" stop-color="' + themeAccent() + '" stop-opacity="0"/></linearGradient></defs>' +
     grid + xl +
     '<path d="' + area + '" fill="url(#tlg)"/>' +
-    '<path d="' + line + '" fill="none" stroke="' + themeAccent() + '" stroke-width="2" stroke-linejoin="round"/>' + dots +
+    '<path d="' + line + '" fill="none" stroke="' + themeAccent() + '" stroke-width="' + lw + '" stroke-linejoin="round"/>' + dots +
     '<line id="tlCross" x1="0" y1="' + padT + '" x2="0" y2="' + (padT + ih) + '" stroke="' + themeAccent() + '" stroke-width="1" stroke-dasharray="4 3" opacity="0"/>' +
     '<circle id="tlDot" r="4.5" fill="' + themeAccent() + '" stroke="' + (themeIsFr24() ? '#ffffff' : '#0b0c0d') + '" stroke-width="1.5" opacity="0"/>' +
-    '<rect id="tlHit" x="' + padL + '" y="' + padT + '" width="' + iw + '" height="' + ih + '" fill="transparent" style="cursor:pointer"><title>' + (isYear ? '点击某个年份筛选图库' : '点击某个月份筛选图库') + '</title></rect>' +
+    '<rect id="tlHit" x="' + padL + '" y="' + padT + '" width="' + iw + '" height="' + ih + '" fill="transparent" style="cursor:pointer"><title>' + (isYear ? '点击某个年份筛选图库' : (isDay ? '点击某一天筛选图库' : '点击某个月份筛选图库')) + '</title></rect>' +
     '</svg>';
   wrap.insertAdjacentHTML('afterbegin', svg);
   var hit = $('tlHit'), cross = $('tlCross'), dot = $('tlDot');
@@ -3503,13 +3566,20 @@ function renderTimeline() {
     cross.setAttribute('opacity', '0'); dot.setAttribute('opacity', '0'); tip.style.opacity = '0';
   });
 }
-$('tlToggle').querySelectorAll('button').forEach(function (b) {
-  b.addEventListener('click', function () {
-    tlMode = b.getAttribute('data-field') === 'date' ? 'date' : 'uploaded';
-    tlGrain = b.getAttribute('data-grain') === 'year' ? 'year' : 'month';
-    $('tlToggle').querySelectorAll('button').forEach(function (x) { x.classList.toggle('on', x === b); });
-    renderTimeline();
-  });
+$('tlGrain').addEventListener('click', function (e) {
+  var b = e.target.closest('button');
+  if (!b || !this.contains(b)) return;
+  var g = b.getAttribute('data-grain');
+  tlGrain = (g === 'year' || g === 'day') ? g : 'month';
+  $('tlGrain').querySelectorAll('button').forEach(function (x) { x.classList.toggle('on', x === b); });
+  renderTimeline();
+});
+$('tlField').addEventListener('click', function (e) {
+  var b = e.target.closest('button');
+  if (!b || !this.contains(b)) return;
+  tlMode = b.getAttribute('data-field') === 'date' ? 'date' : 'uploaded';
+  $('tlField').querySelectorAll('button').forEach(function (x) { x.classList.toggle('on', x === b); });
+  renderTimeline();
 });
 
 var tpMode = 'views';
@@ -3918,7 +3988,7 @@ function renderGrid() {
 function renderChips() {
   var h = '';
   if (state.q.trim()) h += '<span class="chip">搜索: ' + esc(state.q.trim()) + '<button data-k="q" aria-label="清除搜索">✕</button></span>';
-  if (state.month) h += '<span class="chip">' + (state.monthField === 'date' ? '拍摄' : '上传') + (state.month.length === 4 ? '年' : '月') + ': ' + esc(state.month) + '<button data-k="month" aria-label="清除筛选">✕</button></span>';
+  if (state.month) h += '<span class="chip">' + (state.monthField === 'date' ? '拍摄' : '上传') + (state.month.length === 4 ? '年' : (state.month.length >= 10 ? '日' : '月')) + ': ' + esc(state.month) + '<button data-k="month" aria-label="清除筛选">✕</button></span>';
   Object.keys(FILTER_KEYS).forEach(function (k) {
     if (state[k]) {
       var v = state[k];
@@ -3959,8 +4029,8 @@ function syncSelectStyles() {
     $(FILTER_KEYS[k]).classList.toggle('on', !!state[k]);
   });
   syncBadgeState();
-  $('fMonthUpload').value = (state.month && state.monthField === 'uploaded') ? state.month : '';
-  $('fMonthDate').value = (state.month && state.monthField === 'date') ? state.month : '';
+  $('fMonthUpload').value = (state.month && state.monthField === 'uploaded') ? state.month.slice(0, 7) : '';
+  $('fMonthDate').value = (state.month && state.monthField === 'date') ? state.month.slice(0, 7) : '';
 }
 function apply() {
   state.filtered = computeFiltered();

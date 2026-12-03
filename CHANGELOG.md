@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.9.2 — 2026-12-03
+
+- The timeline now also aggregates by day. The single four-way switch became two smaller ones: 日 / 月 / 年 for the time grain and 上传 / 拍摄 for which date to count, so the card header keeps one line at every width. Day mode fills empty days with zero so the line stays continuous, thins the stroke and softens the area fill when a long span puts hundreds of points on screen, keeps dots only on short spans, and labels the axis by day (short spans), by month start (up to ~420 days) or by year start (longer spans), dropping a label that would collide with the last one. Clicking a day filters the gallery to that single day and the filter chip says 上传日 / 拍摄日.
+
 ## 2.9.1 — 2026-12-01
 
 - Cards now choose their layout from their own width instead of the viewport width. Between roughly 1100px and 1300px the aircraft-type list could no longer fit three columns, so a column's count squeezed against the next column's type name; the card now moves the donut above a two-column list before that happens. The 航司机型 header could also be squeezed into two lines, so the card now takes the full row (and the 航空公司 card with it) just before the title, airline, count, dropdown and tabs stop fitting on one line. Both decisions re-run on resize, on tab/airline switches and on list expand/collapse, and the mobile breakpoint is untouched.
