@@ -4,6 +4,7 @@
 
 - Day view now puts only the days that actually have a photo on the X axis: a day with no shot or upload no longer takes a slot or contributes a zero point, so the line runs straight from one photo day to the next and the axis is as long as the work, not as long as the calendar. Axis labels are picked at even index steps from the available width (every day on short spans, month labels every N months up to roughly three years, year labels beyond that) and the last label stays pinned to the right edge.
 - The timeline line, area gradient, dots and crosshair now read the page theme colour (`--cyan`) instead of a baked-in accent, so the chart follows the active theme like the rest of the dashboard and gets a thinner stroke only when a narrow card is packed with points.
+- A TOP 12 ranking now sits under the chart. It follows both switches, so it lists the busiest days, months or years by upload or by shot date, tallest first, with a mini bar and the photo count per row; the row that matches the current gallery filter is highlighted, and clicking a row applies that filter. The two switches also dropped their custom widths and divider, so they are now the same pill control as the 系列 / 子型号 switch used elsewhere.
 
 ## 2.9.2 — 2026-12-03
 
