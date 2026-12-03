@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.9.7 — 2026-12-03
+
+- Fixed a rendering glitch where some donut charts showed a wedge-shaped sliver of the wrong colour poking out at the 12 o'clock seam: every segment's dash now starts and ends slightly inside its own arc, so no dash boundary sits exactly on the circle's path seam (which some renderers draw incorrectly). Segment proportions and the seamless look are unchanged.
+- Clicking an item in the Airline Aircraft card (bars or stack bar) now applies BOTH filters to the gallery — the airline shown in the card and the family/type of the clicked row — instead of only the family/type. Clicking the same row again removes the type filter and keeps the airline.
+
 ## 2.9.6 — 2026-12-03
 
 - The timeline now defaults to the shot-date (拍摄) field instead of upload date, and within the field toggle the 拍摄 button sits on the left with 上传 on the right, matching the new default.

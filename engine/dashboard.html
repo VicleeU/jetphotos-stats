@@ -2767,8 +2767,11 @@ function catDonut(boxId, legendId, segs, centerN, centerT, onPick) {
   }
   var R = 66, C = 2 * Math.PI * R, off = 0, circles = '';
   segs.forEach(function (s, i) {
+    if (!s.count) return;
     var len = C * s.count / total;
-    circles += '<circle class="seg" data-i="' + i + '" cx="80" cy="80" r="' + R + '" stroke="' + s.color + '" stroke-dasharray="' + len.toFixed(2) + ' ' + (C - len).toFixed(2) + '" stroke-dashoffset="' + (-off).toFixed(2) + '"/>';
+    /* 每段两端各内缩 0.3px：dash 边界不再压在路径接缝（12 点方向）上，避免个别渲染器在接缝处画出楔形溢块 */
+    var d = Math.max(0.15, len - 0.6);
+    circles += '<circle class="seg" data-i="' + i + '" cx="80" cy="80" r="' + R + '" stroke="' + s.color + '" stroke-dasharray="' + d.toFixed(2) + ' ' + (C - d).toFixed(2) + '" stroke-dashoffset="' + (-(off + 0.3)).toFixed(2) + '"/>';
     off += len;
   });
   box.innerHTML = '<svg viewBox="0 0 160 160" role="img">' + circles + '</svg><div class="donut-center"><div class="n">' + esc(centerN) + '</div><div class="t">' + esc(centerT) + '</div></div>';
@@ -2921,7 +2924,7 @@ function alignCard(el) {
     if (y < 70) window.scrollTo({ top: window.pageYOffset + y - 74, behavior: 'smooth' });
   });
 }
-function renderStack(el, rank, filterKey, total) {
+function renderStack(el, rank, filterKey, total, co) {
   if (!el) return;
   var top = rank.slice(0, 10);
   var rest = rank.slice(10);
@@ -2937,7 +2940,13 @@ function renderStack(el, rank, filterKey, total) {
     d.addEventListener('click', function () {
       var s = segs[+d.dataset.i];
       if (!s || s.isRest) return;
-      setFilter(filterKey, state[filterKey] === s.name ? '' : s.name);
+      /* co：联动第二个筛选项（航司机型卡点堆叠条同时筛航司），两项都命中时再点取消 */
+      var bothOn = state[filterKey] === s.name && (!co || state[co.key] === co.val);
+      if (bothOn) setFilter(filterKey, '');
+      else {
+        setFilter(filterKey, s.name);
+        if (co) setFilter(co.key, co.val);
+      }
     });
   });
 }
@@ -2975,9 +2984,12 @@ function renderPie(el, segs, total, filterKey, onRest, onPick, activeName) {
   var sum = segs.reduce(function (a, s) { return a + s.count; }, 0) || 1;
   var R = 66, C = 2 * Math.PI * R, off = 0, circles = '';
   segs.forEach(function (s, i) {
+    if (!s.count) return;
     var len = C * s.count / sum;
     var active = activeName === s.name ? ' active' : '';
-    circles += '<circle class="seg' + active + '" data-name="' + esc(s.name) + '" data-i="' + i + '" cx="80" cy="80" r="' + R + '" stroke="' + s.color + '" stroke-dasharray="' + len.toFixed(2) + ' ' + (C - len).toFixed(2) + '" stroke-dashoffset="' + (-off).toFixed(2) + '"><title>' + esc(s.name) + ' · ' + s.count + ' ' + tt('张', 'photos') + '</title></circle>';
+    /* 每段两端各内缩 0.3px：dash 边界离开路径接缝（12 点方向），避免个别渲染器在接缝处画出楔形溢块 */
+    var d = Math.max(0.15, len - 0.6);
+    circles += '<circle class="seg' + active + '" data-name="' + esc(s.name) + '" data-i="' + i + '" cx="80" cy="80" r="' + R + '" stroke="' + s.color + '" stroke-dasharray="' + d.toFixed(2) + ' ' + (C - d).toFixed(2) + '" stroke-dashoffset="' + (-(off + 0.3)).toFixed(2) + '"><title>' + esc(s.name) + ' · ' + s.count + ' ' + tt('张', 'photos') + '</title></circle>';
     off += len;
   });
   el.innerHTML = '<svg viewBox="0 0 160 160" role="img"><g>' + circles + '</g></svg>' +
@@ -3031,7 +3043,16 @@ function renderBars(el, data, total, color, filterKey, labelFn, more) {
     if (row.classList.contains('bar-more')) { bindAction(row, more.onExpand); return; }
     if (row.classList.contains('bar-collapse')) { bindAction(row, more.onCollapse); return; }
     var v = row.dataset.v;
-    bindAction(row, function () { setFilter(filterKey, state[filterKey] === v ? '' : v); scrollToGallery(); });
+    bindAction(row, function () {
+      /* more.coKey/coVal：点击时联动第二个筛选项（如航司机型卡同时筛航司），再点一次且两项都命中时一起取消 */
+      var bothOn = state[filterKey] === v && (!more || !more.coKey || state[more.coKey] === more.coVal);
+      if (bothOn) setFilter(filterKey, '');
+      else {
+        setFilter(filterKey, v);
+        if (more && more.coKey) setFilter(more.coKey, more.coVal);
+      }
+      scrollToGallery();
+    });
   });
   // 列表内容变了（切换页签、展开/收起、换航司），行宽要重新判断是否需要窄屏排布
   scheduleCardLayout();
@@ -3051,7 +3072,8 @@ function renderDonut() {
   var svg = '<svg viewBox="0 0 190 190" aria-hidden="true">';
   segs.forEach(function (s, i) {
     var frac = s.count / total, len = frac * C;
-    svg += '<circle class="seg' + (state.airline === s.name ? ' active' : '') + '" data-i="' + i + '" cx="95" cy="95" r="' + R + '" stroke="' + s.color + '" stroke-dasharray="' + Math.max(0, len - 2.5) + ' ' + (C - len + 2.5) + '" stroke-dashoffset="' + (-acc) + '"><title>' + esc(s.name) + ' · ' + s.count + ' 张</title></circle>';
+    /* 偏移整体 +1.25：首段 dash 不再从路径接缝（12 点方向）起笔，末段也不再贴着接缝收笔 */
+    svg += '<circle class="seg' + (state.airline === s.name ? ' active' : '') + '" data-i="' + i + '" cx="95" cy="95" r="' + R + '" stroke="' + s.color + '" stroke-dasharray="' + Math.max(0, len - 2.5) + ' ' + (C - len + 2.5) + '" stroke-dashoffset="' + (-(acc + 1.25)) + '"><title>' + esc(s.name) + ' · ' + s.count + ' 张</title></circle>';
     acc += len;
   });
   svg += '</svg><div class="donut-center"><div class="n" id="donutN">' + fmt(total) + '</div><div class="t" id="donutT">全部照片</div></div>';
@@ -3876,17 +3898,18 @@ function renderAirlineTypes() {
   renderBars(el, chartExpand.at ? rank : rank.slice(0, 10), Math.max(1, scope.length),
     function (i) { return PALETTE[i % PALETTE.length]; },
     typeFamMode ? 'fam' : 'family',
-    typeFamMode ? null : typeLabel, {
+    typeFamMode ? null : typeLabel,     {
       height: atCapH,
       expanded: chartExpand.at,
       top: 10,
       restN: rest.length,
       restSum: rest.reduce(function (s, d) { return s + d.count; }, 0),
       unit: typeFamMode ? '个系列' : '个机型',
+      coKey: 'airline', coVal: sel,
       onExpand: function () { var b = $('airlineTypeBars'); atCapH = b && b.closest('.card') ? b.closest('.card').offsetHeight : 0; chartExpand.at = true; renderAirlineTypes(); alignCard(b); },
       onCollapse: function () { chartExpand.at = false; renderAirlineTypes(); alignCard($('airlineTypeBars')); }
     });
-  renderStack($('atStack'), rank, typeFamMode ? 'fam' : 'family', scope.length);
+  renderStack($('atStack'), rank, typeFamMode ? 'fam' : 'family', scope.length, { key: 'airline', val: sel });
   if (!chartExpand.at) {
     var atCard = el.closest('.card');
     if (!atFixedH && atCard) atFixedH = atCard.offsetHeight;
