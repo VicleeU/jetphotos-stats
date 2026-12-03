@@ -3397,6 +3397,15 @@ function periodKey(d, grain) {
   return s.length >= 7 ? s.slice(0, 7) : '';
 }
 function pad2(n) { return String(n).padStart(2, '0'); }
+function dayIndex(k) { return Math.round(Date.UTC(+k.slice(0, 4), +k.slice(5, 7) - 1, +k.slice(8, 10)) / 86400000); }
+/* 折线连同面积、点、十字线一律取页面主题色（--cyan），换主题即换色，和其它图表同一个强调色 */
+function tlAccent() {
+  try {
+    var v = getComputedStyle(document.documentElement).getPropertyValue('--cyan').trim();
+    if (v) return v;
+  } catch (e) {}
+  return themeAccent();
+}
 function buildSeries(field, grain) {
   var counts = {}, keys = [];
   PHOTOS.forEach(function (p) {
@@ -3413,17 +3422,17 @@ function buildSeries(field, grain) {
     for (var yy = y0; yy <= y1; yy++) out.push({ k: String(yy), n: counts[yy] || 0 });
     return out;
   }
-  var start = keys[0], end = keys[keys.length - 1];
   if (grain === 'day') {
-    var t = Date.UTC(+start.slice(0, 4), +start.slice(5, 7) - 1, +start.slice(8, 10));
-    var tEnd = Date.UTC(+end.slice(0, 4), +end.slice(5, 7) - 1, +end.slice(8, 10));
-    for (var guard = 0; t <= tEnd && guard < 20000; t += 86400000, guard++) {
-      var dt = new Date(t);
-      var dk = dt.getUTCFullYear() + '-' + pad2(dt.getUTCMonth() + 1) + '-' + pad2(dt.getUTCDate());
-      out.push({ k: dk, n: counts[dk] || 0 });
-    }
+    // 日粒度只排「有照片的那几天」：没有拍摄/上传的日子不占 X 轴，折线在相邻两个有数据的日子之间直连
+    var seen = {};
+    keys.forEach(function (k) {
+      if (seen[k]) return;
+      seen[k] = 1;
+      out.push({ k: k, n: counts[k] || 0 });
+    });
     return out;
   }
+  var start = keys[0], end = keys[keys.length - 1];
   var y = +start.slice(0, 4), m = +start.slice(5, 7);
   var ey = +end.slice(0, 4), em = +end.slice(5, 7);
   while (y < ey || (y === ey && m <= em)) {
@@ -3440,7 +3449,7 @@ function renderTimeline() {
   var old = wrap.querySelector('svg'); if (old) old.remove();
   if (!series.length) return;
   var isYear = tlGrain === 'year', isDay = tlGrain === 'day';
-  var unit = isYear ? '每年' : (isDay ? '每天' : '每月');
+  var unit = isYear ? '每年' : (isDay ? '按日' : '每月');
   var what = field === 'date' ? '拍摄' : '上传';
   var W = Math.max(320, wrap.clientWidth), H = 210, padL = 40, padR = 14, padT = 16, padB = 26;
   var maxN = Math.max.apply(null, series.map(function (s) { return s.n; })) || 1;
@@ -3463,8 +3472,8 @@ function renderTimeline() {
   var lblStep = 1, dayMode = '';
   if (isYear) lblStep = Math.max(1, Math.ceil(series.length / Math.max(2, Math.floor(iw / 30))));
   else if (isDay) {
-    dayMode = series.length <= 45 ? 'day' : (series.length <= 420 ? 'month' : 'year');
-    if (dayMode === 'day') lblStep = Math.max(1, Math.ceil(series.length / Math.max(2, Math.floor(iw / 44))));
+    var span = Math.max(0, dayIndex(series[series.length - 1].k) - dayIndex(series[0].k));
+    dayMode = span <= 90 ? 'day' : (span <= 1200 ? 'month' : 'year');
   }
   var marks = [];
   series.forEach(function (s, i) {
@@ -3474,13 +3483,13 @@ function renderTimeline() {
       txt = s.k; atEdge = i === series.length - 1 && i > 0;
     } else if (isDay) {
       if (dayMode === 'day') {
-        show = i % lblStep === 0 || i === series.length - 1;
-        txt = s.k.slice(5); atEdge = i === series.length - 1 && i > 0;
+        show = true;
+        txt = s.k.slice(5);
       } else if (dayMode === 'month') {
-        show = s.k.slice(8) === '01' || i === 0;
+        show = i === 0 || s.k.slice(5, 7) !== series[i - 1].k.slice(5, 7);
         txt = s.k.slice(2, 7);
       } else {
-        show = s.k.slice(5) === '01-01' || i === 0;
+        show = i === 0 || s.k.slice(0, 4) !== series[i - 1].k.slice(0, 4);
         txt = s.k.slice(0, 4);
       }
     } else {
@@ -3489,8 +3498,22 @@ function renderTimeline() {
     }
     if (show) marks.push({ i: i, txt: txt, atEdge: atEdge });
   });
-  var minGap = dayMode === 'day' ? 42 : 30;
-  if (marks.length > 1 && marks[marks.length - 1].atEdge) {
+  var minGap = dayMode === 'day' ? 42 : (dayMode === 'month' ? 40 : 30);
+  if (isDay) {
+    /* 稀疏日轴：按可用宽度等间隔取标签，末标签贴右边缘，和前一个挨太近就丢掉前一个 */
+    var maxMarks = Math.max(2, Math.floor(iw / minGap));
+    var stepM = Math.max(1, Math.ceil(marks.length / maxMarks));
+    var kept = marks.filter(function (m, k) { return k % stepM === 0; });
+    var tail = marks[marks.length - 1];
+    if (tail) {
+      if (kept[kept.length - 1] !== tail) {
+        while (kept.length > 1 && (W - padR) - X(kept[kept.length - 1].i) < minGap + 6) kept.pop();
+        kept.push(tail);
+      }
+      tail.atEdge = true;
+    }
+    marks = kept;
+  } else if (marks.length > 1 && marks[marks.length - 1].atEdge) {
     marks = marks.filter(function (m, k) {
       if (k === marks.length - 1) return true;
       return (W - padR) - X(m.i) >= minGap + 6;
@@ -3502,23 +3525,24 @@ function renderTimeline() {
   });
   function tlDotAt(s, i) {
     var on = state.month && s.k === state.month && state.monthField === field;
-    return '<circle cx="' + X(i) + '" cy="' + Y(s.n) + '" r="' + (on ? 3.6 : 2.4) + '" fill="' + (on ? themeAccent() : (themeIsFr24() ? '#ffffff' : '#141619')) + '" stroke="' + themeAccent() + '" stroke-width="1.4"/>';
+    return '<circle cx="' + X(i) + '" cy="' + Y(s.n) + '" r="' + (on ? 3.6 : 2.4) + '" fill="' + (on ? tlAccent() : (themeIsFr24() ? '#ffffff' : '#141619')) + '" stroke="' + tlAccent() + '" stroke-width="1.4"/>';
   }
   var dotCap = isDay ? 200 : 500;
   var dots = series.length <= dotCap
     ? series.map(tlDotAt).join('')
     : series.map(function (s, i) { return (state.month && s.k === state.month && state.monthField === field) ? tlDotAt(s, i) : ''; }).join('');
   var dense = isDay && series.length > 180;
-  var fillOp = dense ? '.16' : '.34';
-  var lw = dense ? '1.3' : '2';
+  var perPx = series.length / Math.max(1, iw);
+  var fillOp = perPx > 0.9 ? '.12' : (dense ? '.16' : '.34');
+  var lw = perPx > 0.9 ? '1' : (dense ? '1.3' : '2');
   var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" role="img" aria-label="' +
     unit + what + '数量时间线">' +
-    '<defs><linearGradient id="tlg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + themeAccent() + '" stop-opacity="' + fillOp + '"/><stop offset="1" stop-color="' + themeAccent() + '" stop-opacity="0"/></linearGradient></defs>' +
+    '<defs><linearGradient id="tlg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + tlAccent() + '" stop-opacity="' + fillOp + '"/><stop offset="1" stop-color="' + tlAccent() + '" stop-opacity="0"/></linearGradient></defs>' +
     grid + xl +
     '<path d="' + area + '" fill="url(#tlg)"/>' +
-    '<path d="' + line + '" fill="none" stroke="' + themeAccent() + '" stroke-width="' + lw + '" stroke-linejoin="round"/>' + dots +
-    '<line id="tlCross" x1="0" y1="' + padT + '" x2="0" y2="' + (padT + ih) + '" stroke="' + themeAccent() + '" stroke-width="1" stroke-dasharray="4 3" opacity="0"/>' +
-    '<circle id="tlDot" r="4.5" fill="' + themeAccent() + '" stroke="' + (themeIsFr24() ? '#ffffff' : '#0b0c0d') + '" stroke-width="1.5" opacity="0"/>' +
+    '<path id="tlLine" d="' + line + '" fill="none" stroke="' + tlAccent() + '" stroke-width="' + lw + '" stroke-linejoin="round"/>' + dots +
+    '<line id="tlCross" x1="0" y1="' + padT + '" x2="0" y2="' + (padT + ih) + '" stroke="' + tlAccent() + '" stroke-width="1" stroke-dasharray="4 3" opacity="0"/>' +
+    '<circle id="tlDot" r="4.5" fill="' + tlAccent() + '" stroke="' + (themeIsFr24() ? '#ffffff' : '#0b0c0d') + '" stroke-width="1.5" opacity="0"/>' +
     '<rect id="tlHit" x="' + padL + '" y="' + padT + '" width="' + iw + '" height="' + ih + '" fill="transparent" style="cursor:pointer"><title>' + (isYear ? '点击某个年份筛选图库' : (isDay ? '点击某一天筛选图库' : '点击某个月份筛选图库')) + '</title></rect>' +
     '</svg>';
   wrap.insertAdjacentHTML('afterbegin', svg);

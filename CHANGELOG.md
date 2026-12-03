@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.9.3 — 2026-12-03
+
+- Day view now puts only the days that actually have a photo on the X axis: a day with no shot or upload no longer takes a slot or contributes a zero point, so the line runs straight from one photo day to the next and the axis is as long as the work, not as long as the calendar. Axis labels are picked at even index steps from the available width (every day on short spans, month labels every N months up to roughly three years, year labels beyond that) and the last label stays pinned to the right edge.
+- The timeline line, area gradient, dots and crosshair now read the page theme colour (`--cyan`) instead of a baked-in accent, so the chart follows the active theme like the rest of the dashboard and gets a thinner stroke only when a narrow card is packed with points.
+
 ## 2.9.2 — 2026-12-03
 
 - The timeline now also aggregates by day. The single four-way switch became two smaller ones: 日 / 月 / 年 for the time grain and 上传 / 拍摄 for which date to count, so the card header keeps one line at every width. Day mode fills empty days with zero so the line stays continuous, thins the stroke and softens the area fill when a long span puts hundreds of points on screen, keeps dots only on short spans, and labels the axis by day (short spans), by month start (up to ~420 days) or by year start (longer spans), dropping a label that would collide with the last one. Clicking a day filters the gallery to that single day and the filter chip says 上传日 / 拍摄日.
