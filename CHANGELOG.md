@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.9.4 — 2026-12-03
+
+- The timeline card is now a fixed-height column: header, line chart, a one-row distribution bar strip and the ranking stay in place at any size. When there are more dates than fit, the ranking shows only the rows that fit and a dashed footer (其他 N 个日期 · 点击展开完整列表) expands the list in place — the card keeps its height and the full ranking scrolls inside it, with a ▲ 收起列表 footer to fold it back. The visible row count is measured from the real layout, so it adapts to width and switches cleanly when the grain or field changes.
+- A bar chart strip now sits between the line chart and the ranking, occupying one row. It shares the line's X scale and theme colour, so bars line up with the line's points; every bar is clickable to filter the gallery, the bar matching the current filter is highlighted, and empty periods leave a gap.
+
 ## 2.9.3 — 2026-12-03
 
 - Day view now puts only the days that actually have a photo on the X axis: a day with no shot or upload no longer takes a slot or contributes a zero point, so the line runs straight from one photo day to the next and the axis is as long as the work, not as long as the calendar. Axis labels are picked at even index steps from the available width (every day on short spans, month labels every N months up to roughly three years, year labels beyond that) and the last label stays pinned to the right edge.
