@@ -99,8 +99,9 @@ try {
 
   await browser.evaluate(
     `(function(){var f=document.querySelector('#new_script_version'); if(!f) throw new Error('form gone');
-      var b=f.querySelector('input[type=submit], button[type=submit], input[name=commit]');
-      if(b) b.click(); else f.submit(); return 'clicked';})()`
+      // 表单里另有「添加本地化附加信息」等 button[type=submit]，必须点真正的提交按钮 input[name=commit]
+      var b=f.querySelector('input[name=commit]') || f.querySelector('input[type=submit]');
+      if(b) b.click(); else f.submit(); return 'clicked ' + (b ? (b.name || b.type) : 'form');})()`
   );
 
   // Wait for the redirect after submit.
