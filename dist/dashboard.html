@@ -3685,7 +3685,7 @@ function renderTlRank(field, grain, series) {
   }).join('');
   box.innerHTML = '<div class="tl-rank-h"><b id="tlRankCap">TOP</b>' +
     '<span class="scope">' + tlRankScope(field, grain) + '</span>' +
-    '<span class="hint">点一行筛选图库</span></div>' +
+    '<span class="hint">点一行跳转图库</span></div>' +
     '<div class="tl-rank-body"><div class="tl-rank-grid" id="tlRankGrid">' + rows + '</div></div>' +
     '<div class="tl-rank-foot" id="tlRankFoot"></div>';
   var body = box.querySelector('.tl-rank-body'), grid = $('tlRankGrid'), foot = $('tlRankFoot'), capEl = $('tlRankCap');
@@ -3721,7 +3721,8 @@ $('tlRank').addEventListener('click', function (e) {
   }
   var b = e.target.closest('.tl-rk');
   if (!b) return;
-  setMonthFilter(b.getAttribute('data-k'), tlField(tlMode), true);
+  /* 点排行榜里某个年/月/日：筛好图库并直接跳过去 */
+  setMonthFilter(b.getAttribute('data-k'), tlField(tlMode));
 });
 $('tlGrain').addEventListener('click', function (e) {
   var b = e.target.closest('button');
@@ -6168,6 +6169,7 @@ var I18N_DICT = {
  "上传最多的年份": "most uploaded years",
  "拍摄最多的年份": "most shot years",
  "点一行筛选图库": "Click a row to filter the gallery",
+ "点一行跳转图库": "Click a row to jump to the gallery",
  "机场分布需要逐张读取照片详情": "Airports need per-photo details",
  "国家 / 地区分布来自照片详情": "Countries come from photo details",
  "上传 / 拍摄时间线来自照片详情": "Timeline comes from photo details",
