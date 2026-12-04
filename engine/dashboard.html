@@ -3718,7 +3718,8 @@ $('tlRank').addEventListener('click', function (e) {
   }
   var b = e.target.closest('.tl-rk');
   if (!b) return;
-  setMonthFilter(b.getAttribute('data-k'), tlField(tlMode), true);
+  /* 点排行榜里某个年/月/日：筛好图库并直接跳过去 */
+  setMonthFilter(b.getAttribute('data-k'), tlField(tlMode));
 });
 $('tlGrain').addEventListener('click', function (e) {
   var b = e.target.closest('button');

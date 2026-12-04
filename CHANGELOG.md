@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.9.8 — 2026-12-04
+
+- The timeline ranking now doubles as a shortcut into the archive: clicking a year, month or day bubble in the TOP list applies that period as the gallery filter and scrolls straight down to the filtered photo grid — no more filtering in place and scrolling by hand. Clicking the same bubble again clears the filter and leaves you where you are.
+
 ## 2.9.7 — 2026-12-03
 
 - Fixed a rendering glitch where some donut charts showed a wedge-shaped sliver of the wrong colour poking out at the 12 o'clock seam: every segment's dash now starts and ends slightly inside its own arc, so no dash boundary sits exactly on the circle's path seam (which some renderers draw incorrectly). Segment proportions and the seamless look are unchanged.
