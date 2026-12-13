@@ -252,22 +252,28 @@ function jpfr24RegOf(r) {
   var m = String(r.label || '').match(/^([A-Za-z0-9-]+)\s/);
   return m ? jpfr24Norm(m[1]) : '';
 }
+function jpfr24HardBlocked(text) {
+  return /Sorry,\s*you have been blocked|You are unable to access|Error\s*1020|Access denied/i.test(String(text || '').slice(0, 8000));
+}
 function jpfr24Api(path, attempt) {
   attempt = attempt || 0;
   return fetch(path, { credentials: 'include', headers: { Accept: 'application/json' } }).then(function (r) {
     return r.text().then(function (text) {
+      if (jpfr24HardBlocked(text)) {
+        var b = new Error('blocked'); b.blocked = true; b.status = r.status; throw b;
+      }
       if (!r.ok) {
         var e = new Error('HTTP ' + r.status);
         e.status = r.status; e.challenge = r.status === 403 || r.status === 503;
         throw e;
       }
-      if (/Just a moment|cf-challenge|请稍候|Enable JavaScript/i.test(text.slice(0, 4000))) {
+      if (/Just a moment|cf-challenge|请稍候|正在进行安全验证|正在验证您是否是真人|Enable JavaScript/i.test(text.slice(0, 8000))) {
         var c = new Error('challenge'); c.challenge = true; c.status = 403; throw c;
       }
       try { return JSON.parse(text); } catch (x) { throw new Error('non-json'); }
     });
   }).catch(function (e) {
-    if (e && e.challenge && attempt < 2) {
+    if (e && !e.blocked && e.challenge && attempt < 2) {
       return new Promise(function (r) { setTimeout(r, 1500 * (attempt + 1)); })
         .then(function () { return jpfr24Api(path, attempt + 1); });
     }
@@ -450,8 +456,8 @@ function jpfr24History(key, out) {
 function jpfr24ChallengePage() {
   try {
     var t = document.title || '';
-    var b = (document.body && document.body.innerText ? document.body.innerText : '').slice(0, 400);
-    return /__cf_chl/i.test(location.href) || /Just a moment|请稍候|Enable JavaScript/i.test(t + ' ' + b);
+    var b = (document.body && document.body.innerText ? document.body.innerText : '').slice(0, 600);
+    return /__cf_chl/i.test(location.href) || /Just a moment|请稍候|正在进行安全验证|正在验证您是否是真人|Enable JavaScript/i.test(t + ' ' + b);
   } catch (e) { return false; }
 }
 function initFR24Companion() {
@@ -491,10 +497,10 @@ function initFR24Companion() {
     }).catch(function (err) {
       send({
         type: 'error', id: d.id,
-        error: err && err.challenge ? 'challenge' : 'query',
+        error: err && err.blocked ? 'blocked' : (err && err.challenge ? 'challenge' : 'query'),
         message: String((err && err.message) || err)
       });
-      if (err && err.challenge) focusMe();
+      if (err && err.challenge && !err.blocked) focusMe();
     }).then(function () { busy = false; });
   });
   setTimeout(function () {

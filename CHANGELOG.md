@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.9.9 — 2026-12-13
+
+- Fixed `iframeDoc()` reading half-loaded photo pages before `onload` / `readyState === 'complete'`, which previously caused false permanent `页面无照片信息` (`parse-empty`) failures whenever fallback iframe mode was active.
+- Expanded Cloudflare challenge detection to recognize Chinese Turnstile pages (`正在进行安全验证` / `正在验证您是否是真人`) and added `looksHardBlocked()` (`Sorry, you have been blocked` / `Error 1020`) across the dashboard, userscript FR24 companion, and Chrome/Edge MV3 companion extension (`extension/`), preventing futile retries and 45-second hangs on IP-blocked proxy nodes.
+- Prevented `docPreferIframe` from staying permanently locked in slow iframe mode: automatically probes back to lightweight `fetchDoc()` every 4 iframe loads and re-checks `parse-empty` iframe results once via `fetchDoc()`.
+
 ## 2.9.8 — 2026-12-04
 
 - The timeline ranking now doubles as a shortcut into the archive: clicking a year, month or day bubble in the TOP list applies that period as the gallery filter and scrolls straight down to the filtered photo grid — no more filtering in place and scrolling by hand. Clicking the same bubble again clears the filter and leaves you where you are.

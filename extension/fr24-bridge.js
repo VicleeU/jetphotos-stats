@@ -10,16 +10,25 @@
     var x = String(r.label || '').match(/^([A-Za-z0-9-]+)\s/);
     return x ? norm(x[1]) : '';
   }
+  function looksHardBlocked(text) {
+    return /Sorry,\s*you have been blocked|You are unable to access|Error\s*1020|Access denied/i.test(String(text || '').slice(0, 8000));
+  }
   function api(path) {
     return fetch(path, { credentials: 'include', headers: { Accept: 'application/json' } }).then(function (r) {
       return r.text().then(function (text) {
+        if (looksHardBlocked(text)) {
+          var b = new Error('blocked');
+          b.status = r.status;
+          b.blocked = true;
+          throw b;
+        }
         if (!r.ok) {
           var e = new Error('HTTP ' + r.status);
           e.status = r.status;
           e.challenge = r.status === 403 || r.status === 503;
           throw e;
         }
-        if (/Just a moment|cf-challenge|请稍候|Enable JavaScript/i.test(text.slice(0, 4000))) {
+        if (/Just a moment|cf-challenge|请稍候|正在进行安全验证|正在验证您是否是真人|Enable JavaScript/i.test(text.slice(0, 8000))) {
           var c = new Error('challenge');
           c.challenge = true;
           throw c;
@@ -209,7 +218,7 @@
       }).catch(function (err) {
         sendResponse({
           ok: false,
-          error: err && err.challenge ? 'challenge' : 'query',
+          error: err && err.blocked ? 'blocked' : (err && err.challenge ? 'challenge' : 'query'),
           message: String((err && err.message) || err)
         });
       });
@@ -217,7 +226,14 @@
     }
   });
 
-  chrome.runtime.sendMessage({ type: 'fr24-ready', token: token }, function () {
-    if (chrome.runtime.lastError) return;
-  });
+  var pageText = (document.title || '') + ' ' + ((document.body && document.body.innerText) ? document.body.innerText.slice(0, 800) : '');
+  if (looksHardBlocked(pageText)) {
+    chrome.runtime.sendMessage({ type: 'fr24-blocked', token: token }, function () {
+      if (chrome.runtime.lastError) return;
+    });
+  } else {
+    chrome.runtime.sendMessage({ type: 'fr24-ready', token: token }, function () {
+      if (chrome.runtime.lastError) return;
+    });
+  }
 })();

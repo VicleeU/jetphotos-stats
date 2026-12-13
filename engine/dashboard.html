@@ -1511,8 +1511,15 @@ $('switchBtn').addEventListener('click', function () { guardedExit(switchPhotogr
 $('bootClose').addEventListener('click', closeOverlay);
 
 /* ---------- network layer: fetch with timeout, hidden-iframe document fallback ---------- */
+function looksHardBlocked(t) {
+  if (!t) return false;
+  var head = t.slice(0, 12000);
+  return /Sorry,\s*you have been blocked|You are unable to access|Error\s*1020|Access denied/i.test(head);
+}
 function looksChallenge(t) {
-  return !t || t.length < 3000 || /cf-challenge|Just a moment|请稍候|Enable JavaScript/i.test(t.slice(0, 3000));
+  if (!t || t.length < 3000) return true;
+  var head = t.slice(0, 12000);
+  return /cf-challenge|Just a moment|请稍候|正在进行安全验证|正在验证您是否是真人|Checking your browser|cf-turnstile|challenges\.cloudflare\.com|Enable JavaScript/i.test(head);
 }
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 function iframeDoc(url) {
@@ -1521,7 +1528,7 @@ function iframeDoc(url) {
     // allow-scripts is required for the Cloudflare challenge page to run and auto-reload
     f.setAttribute('sandbox', 'allow-same-origin allow-scripts');
     f.style.cssText = 'position:absolute;left:-10000px;top:0;width:1200px;height:800px;border:0;opacity:0;pointer-events:none';
-    var settled = false, deadline = Date.now() + 22000;
+    var settled = false, loaded = false, deadline = Date.now() + 22000;
     function finish(fn, val) {
       if (settled) return;
       settled = true;
@@ -1531,14 +1538,21 @@ function iframeDoc(url) {
     }
     function check(force) {
       if (settled) return;
-      var html = '';
-      try { html = f.contentDocument && f.contentDocument.documentElement ? f.contentDocument.documentElement.outerHTML : ''; } catch (e) {}
-      if (html && !looksChallenge(html)) { finish(resolve, html); return; }
+      var doc = null, rs = '', html = '';
+      try {
+        doc = f.contentDocument;
+        rs = doc ? String(doc.readyState || '') : '';
+        html = doc && doc.documentElement ? doc.documentElement.outerHTML : '';
+      } catch (e) {}
+      if (html && looksHardBlocked(html)) { finish(reject, { retry: false, code: 'cf-blocked' }); return; }
+      // 必须等文档加载完成（避免 readyState==='loading' 时提前读到半截 HTML 导致 parse-empty）
+      var domReady = loaded || rs === 'complete' || (rs === 'interactive' && html.indexOf('large-photo') >= 0);
+      if (domReady && html && !looksChallenge(html)) { finish(resolve, html); return; }
       if (force || Date.now() > deadline) finish(reject, { retry: true, code: 'cf-doc' });
     }
     var timer = setInterval(function () { check(false); }, 700);
     var hard = setTimeout(function () { check(true); }, 24000);
-    f.onload = function () { check(false); };
+    f.onload = function () { loaded = true; check(false); };
     f.src = url;
     document.body.appendChild(f);
   });
@@ -1552,20 +1566,45 @@ function fetchDoc(url) {
       if (settled) return;
       if (r.status === 429 || r.status === 503) { settled = true; clearTimeout(timer); reject({ retry: true, code: r.status }); return; }
       if (r.status === 404 || r.status === 410) { settled = true; clearTimeout(timer); reject({ retry: false, code: r.status }); return; }
-      if (!r.ok) { settled = true; clearTimeout(timer); reject({ retry: true, code: r.status }); return; }
+      if (!r.ok) {
+        if (r.status === 403) {
+          r.text().then(function (t) {
+            if (settled) return;
+            settled = true; clearTimeout(timer);
+            if (looksHardBlocked(t)) reject({ retry: false, code: 'cf-blocked' });
+            else reject({ retry: true, code: 403 });
+          }, function () {
+            if (!settled) { settled = true; clearTimeout(timer); reject({ retry: true, code: 403 }); }
+          });
+          return;
+        }
+        settled = true; clearTimeout(timer); reject({ retry: true, code: r.status }); return;
+      }
       r.text().then(function (t) {
         if (settled) return;
         settled = true; clearTimeout(timer);
-        if (looksChallenge(t)) reject({ retry: true, code: 'cf' });
+        if (looksHardBlocked(t)) reject({ retry: false, code: 'cf-blocked' });
+        else if (looksChallenge(t)) reject({ retry: true, code: 'cf' });
         else resolve(t);
       }, function () { if (!settled) { settled = true; clearTimeout(timer); reject({ retry: true, code: 'body' }); } });
     }, function () { if (!settled) { settled = true; clearTimeout(timer); reject({ retry: true, code: 'network' }); } });
   });
 }
 var docPreferIframe = false;
+var iframeStreak = 0;
 async function loadDoc(url) {
   if (docPreferIframe) {
-    try { return await iframeDoc(url); } catch (e) { docPreferIframe = false; }
+    // 定期自动探回轻量 fetchDoc，避免一次偶发 403 后整场永久锁死在慢速 iframe 通道
+    if (++iframeStreak >= 4) {
+      docPreferIframe = false;
+      iframeStreak = 0;
+    } else {
+      try { return await iframeDoc(url); }
+      catch (e) {
+        docPreferIframe = false; iframeStreak = 0;
+        if (e && e.retry === false) throw e;
+      }
+    }
   }
   var err = null;
   try { return await fetchDoc(url); }
@@ -1579,8 +1618,12 @@ async function loadDoc(url) {
     if (err && (err.code === 429 || err.code === 503)) throw err;
   }
   // XHR/fetch is challenged while a document navigation is allowed: load it in an iframe.
-  try { var html = await iframeDoc(url); docPreferIframe = true; return html; }
-  catch (e) { if (err && err.code) e.code = err.code; throw e; }
+  try { var html = await iframeDoc(url); docPreferIframe = true; iframeStreak = 0; return html; }
+  catch (e) {
+    if (e && e.retry === false) throw e;
+    if (err && err.code) e.code = err.code;
+    throw e;
+  }
 }
 
 /* ---------- parsing ---------- */
@@ -4541,6 +4584,7 @@ var ERR_INFO = {
   '503': { label: '服务不可用 503', desc: 'JetPhotos 服务器暂时不可用或正在维护，稍后重试即可。', retry: true },
   'cf': { label: 'Cloudflare 拦截', desc: '人机验证拦截了自动请求。请在浏览器里手动打开任意 JetPhotos 页面完成验证，然后再点重试。', retry: true },
   'cf-doc': { label: 'Cloudflare 拦截', desc: '备用通道同样被人机验证拦截。请手动打开任意 JetPhotos 页面完成验证后重试。', retry: true },
+  'cf-blocked': { label: 'IP 被拦截', desc: '当前网络或代理出口 IP 已被 JetPhotos (Cloudflare) 硬拦截（Sorry, you have been blocked）。请将 jetphotos.com 设为直连（DIRECT）或更换干净节点后重试。', retry: false },
   '404': { label: '照片已删除 404', desc: '照片已被删除或下架，服务器返回"未找到"。重试也无法恢复，可忽略。', retry: false },
   '410': { label: '照片已删除 410', desc: '照片已被永久移除，可忽略。', retry: false },
   'parse-empty': { label: '页面无照片信息', desc: '页面返回成功，但缺少机型 / 注册号 / 缩略图（照片可能已删除、仅会员可见，或页面结构变化）。', retry: false },
@@ -4561,7 +4605,7 @@ function errBreakdown() {
     var l = errInfo(deep.errors[id]).label;
     counts[l] = (counts[l] || 0) + 1;
   });
-  var map = { '限流 429': 'rate limit 429', '服务不可用 503': 'unavailable 503', 'Cloudflare 拦截': 'Cloudflare block', '照片已删除 404': 'deleted 404', '照片已删除 410': 'deleted 410', '页面无照片信息': 'no photo data', '请求超时': 'timeout', '网络错误': 'network error' };
+  var map = { '限流 429': 'rate limit 429', '服务不可用 503': 'unavailable 503', 'Cloudflare 拦截': 'Cloudflare block', 'IP 被拦截': 'IP blocked', '照片已删除 404': 'deleted 404', '照片已删除 410': 'deleted 410', '页面无照片信息': 'no photo data', '请求超时': 'timeout', '网络错误': 'network error' };
   return Object.keys(counts).map(function (l) { return tt(l, map[l] || l) + '×' + counts[l]; }).join(' · ');
 }
 
@@ -4614,8 +4658,20 @@ async function worker(wi) {
     var id = deep.queue.shift();
     if (id == null) continue;
     try {
+      var usedIframe = docPreferIframe;
       var html = await loadDoc('/photo/' + id);
-      DETAIL[id] = parseDetail(html, id);
+      try {
+        DETAIL[id] = parseDetail(html, id);
+      } catch (pe) {
+        // 若刚经过 iframe 通道仍解析为空，切回轻量 fetchDoc 复核一次，防止半载页面误判为永久失败
+        if (String((pe && pe.message) || pe) === 'parse-empty' && (usedIframe || docPreferIframe)) {
+          docPreferIframe = false; iframeStreak = 0;
+          html = await fetchDoc('/photo/' + id);
+          DETAIL[id] = parseDetail(html, id);
+        } else {
+          throw pe;
+        }
+      }
       if (!PHOTOGRAPHER.name && DETAIL[id].photographer) {
         PHOTOGRAPHER.name = DETAIL[id].photographer;
         saveCache(); renderHero();
@@ -4634,6 +4690,9 @@ async function worker(wi) {
       } else if (code === 'cf' || code === 'cf-doc') {
         deep.backoffUntil = Date.now() + 20000;
         deep.limit = 1; deep.limitUntil = Date.now() + 120000;
+      } else if (code === 'cf-blocked') {
+        deep.backoffUntil = Date.now() + 10000;
+        deep.limit = 1; deep.limitUntil = Date.now() + 60000;
       }
     }
     await sleep(Date.now() < deep.limitUntil
@@ -5062,6 +5121,11 @@ function spotExtMessage(ev) {
   var resp = d.resp || {};
   if (resp.ok) {
     spotRenderReport(resp.report || {});
+  } else if (resp.error === 'blocked') {
+    spotSetStatus(tt('当前出口 IP 被 FR24 拦截', 'Current IP/proxy blocked by FR24'),
+      tt('请在代理规则中将 flightradar24.com 调整分流或更换干净节点后重试。', 'Switch proxy node or adjust flightradar24.com routing, then retry.'),
+      tt('IP 被拦截', 'Blocked'));
+    $('spotRetry').hidden = false;
   } else if (resp.error === 'challenge') {
     spotSetStatus(tt('FR24 扩展需要验证', 'FR24 extension needs verification'),
       tt('请在 FR24 窗口中完成 Cloudflare 验证，然后重试。', 'Complete the Cloudflare check in the FR24 window, then retry.'),

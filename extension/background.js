@@ -3,6 +3,7 @@ const SESSION_KEY = 'jpfr24-state';
 let winId = null;
 let tabId = null;
 let ready = false;
+let blocked = false;
 let token = '';
 let waiters = [];
 let restored = null;
@@ -11,17 +12,18 @@ function makeToken() {
   return 'ext' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
 }
 
-function notifyReady() {
+function notifyReady(state) {
   const list = waiters;
   waiters = [];
-  list.forEach(fn => fn(true));
+  list.forEach(fn => fn(state || 'ready'));
 }
 
 function waitReady(ms) {
-  if (ready) return Promise.resolve(true);
+  if (blocked) return Promise.resolve('blocked');
+  if (ready) return Promise.resolve('ready');
   return new Promise(resolve => {
-    const timer = setTimeout(() => resolve(false), ms);
-    waiters.push(() => { clearTimeout(timer); resolve(true); });
+    const timer = setTimeout(() => resolve('timeout'), ms);
+    waiters.push((st) => { clearTimeout(timer); resolve(st); });
   });
 }
 
@@ -81,6 +83,7 @@ async function ensureWindow() {
   winId = w.id;
   tabId = (w.tabs && w.tabs[0] && w.tabs[0].id) || null;
   ready = false;
+  blocked = false;
   await saveState();
 }
 
@@ -114,8 +117,9 @@ async function sendToFr24(reg) {
 
 async function handleLookup(msg) {
   await ensureWindow();
-  const ok = await waitReady(45000);
-  if (!ok) return { ok: false, error: 'FR24 window is not ready (Cloudflare or load timeout)' };
+  const st = await waitReady(45000);
+  if (st === 'blocked') return { ok: false, error: 'blocked', message: 'FR24 blocked current IP/proxy' };
+  if (st !== 'ready') return { ok: false, error: 'FR24 window is not ready (Cloudflare or load timeout)' };
   let res;
   try {
     res = await sendToFr24(msg.reg);
@@ -132,13 +136,22 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'fr24-ready') {
     tabId = sender.tab && sender.tab.id;
     ready = true;
+    blocked = false;
     saveState();
-    notifyReady();
+    notifyReady('ready');
+    sendResponse({ ok: true });
+    return true;
+  }
+  if (msg.type === 'fr24-blocked') {
+    tabId = sender.tab && sender.tab.id;
+    ready = false;
+    blocked = true;
+    notifyReady('blocked');
     sendResponse({ ok: true });
     return true;
   }
   if (msg.type === 'jpfr24ext-connect') {
-    ensureWindow().then(() => waitReady(45000)).then(ok => sendResponse({ ok, ready: ok }));
+    ensureWindow().then(() => waitReady(45000)).then(st => sendResponse({ ok: st === 'ready', ready: st === 'ready', error: st === 'blocked' ? 'blocked' : undefined }));
     return true;
   }
   if (msg.type === 'jpfr24ext-lookup') {
@@ -161,14 +174,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 chrome.windows.onRemoved.addListener(id => {
   if (id === winId) {
-    winId = null; tabId = null; ready = false; token = '';
+    winId = null; tabId = null; ready = false; blocked = false; token = '';
     waiters = [];
     chrome.storage.session.remove(SESSION_KEY).catch(() => {});
   }
 });
 
 chrome.tabs.onUpdated.addListener((id, info) => {
-  if (id === tabId && info.status === 'loading') ready = false;
+  if (id === tabId && info.status === 'loading') { ready = false; blocked = false; }
 });
 
 restored = restoreState();
