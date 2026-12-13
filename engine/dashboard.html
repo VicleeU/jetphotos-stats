@@ -2336,7 +2336,12 @@ function countBy(list, key) {
 }
 function uniq(list, key) { var s = {}; list.forEach(function (p) { if (p[key]) s[p[key]] = 1; }); return Object.keys(s).length; }
 var THEME_KEY = 'jpstats.theme', THEME = 'yellow';
-try { var th0 = localStorage.getItem(THEME_KEY); if (th0 === 'yellow' || th0 === 'fr24' || th0 === 'green') THEME = th0; } catch (e) {}
+try {
+  var defTh = window.__JP_DEFAULT_THEME__ || (window.parent && window.parent.__JP_DEFAULT_THEME__);
+  if (defTh === 'yellow' || defTh === 'fr24' || defTh === 'green') THEME = defTh;
+  var th0 = localStorage.getItem(THEME_KEY);
+  if (th0 === 'yellow' || th0 === 'fr24' || th0 === 'green') THEME = th0;
+} catch (e) {}
 var THEME_META = { green: { a: '#d3f36b', rgb: '211,243,107' }, yellow: { a: '#f5c518', rgb: '245,197,24' }, fr24: { a: '#f5c518', rgb: '245,197,24' } };
 function themeAccent() { return (THEME_META[THEME] || THEME_META.green).a; }
 function themeRgb() { return (THEME_META[THEME] || THEME_META.green).rgb; }
@@ -2377,10 +2382,23 @@ function loadCache() {
 }
 function saveCache() {
   try {
-    localStorage.setItem(LS_KEY, JSON.stringify({ v: 1, id: ID, photographer: PHOTOGRAPHER, detail: DETAIL, updatedAt: new Date().toISOString().slice(0, 16).replace('T', ' ') }));
+    cacheTime = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    localStorage.setItem(LS_KEY, JSON.stringify({ v: 1, id: ID, photographer: PHOTOGRAPHER, detail: DETAIL, updatedAt: cacheTime }));
     cacheOk = true;
   } catch (e) { cacheOk = false; }
 }
+window.__JP_EXPORT_SNAPSHOT__ = function () {
+  if (!BASE || !BASE.length) return null;
+  return {
+    v: 1,
+    id: ID,
+    theme: THEME,
+    photographer: PHOTOGRAPHER,
+    base: BASE,
+    detail: DETAIL,
+    updatedAt: cacheTime || new Date().toISOString().slice(0, 16).replace('T', ' ')
+  };
+};
 
 /* ---------- rebuild & global stats ---------- */
 function rebuild() {
@@ -2761,6 +2779,7 @@ function loadPhotoCategory(v) {
   if (PHOTOGRAPHER.categoryIds && Object.prototype.hasOwnProperty.call(PHOTOGRAPHER.categoryIds, v)) {
     return Promise.resolve(PHOTOGRAPHER.categoryIds[v]);
   }
+  if (window.__JP_OFFLINE_MODE__) return Promise.resolve([]);
   return loadCategoryIds('/photographer/' + encodeURIComponent(ID) + '/photos/category/' + v).then(function (ids) {
     PHOTOGRAPHER.categoryIds = PHOTOGRAPHER.categoryIds || {};
     PHOTOGRAPHER.categoryIds[v] = ids;
@@ -4613,6 +4632,7 @@ function missingIds() {
   return BASE.filter(function (b) { return !DETAIL[b.id]; }).map(function (b) { return b.id; });
 }
 function startDeep(retryErrorsOnly) {
+  if (window.__JP_OFFLINE_MODE__) { toast(tt('当前为离线缓存模式，点击右上角「⇄」切换在线连接即可抓取新数据', 'Offline cache mode — switch to online via ⇄ to fetch new data')); return; }
   if (deep.status === 'running') return;
   var ids = retryErrorsOnly ? retryableErrIds() : missingIds();
   if (!ids.length) { toast(retryErrorsOnly ? '没有可重试的失败（其余为已删除等永久失败）' : '没有需要抓取的照片'); return; }
@@ -5150,6 +5170,10 @@ function spotExtDetect() {
   }, 800);
 }
 function spotOpenPopup(focus) {
+  if (window.__JP_OFFLINE_MODE__) {
+    toast(tt('当前为离线缓存模式，切回在线连接后可使用 FR24 实时查询', 'Offline cache mode — switch to online to query FR24'));
+    return false;
+  }
   if (spotWin && !spotWin.closed) {
     spotReady = false;
     spotSend({ type: 'hello' });
@@ -5504,6 +5528,7 @@ function bootError(msg) {
   document.querySelector('.boot-radar').style.display = 'none';
 }
 async function refreshBase(manual) {
+  if (window.__JP_OFFLINE_MODE__) { toast(tt('当前为离线缓存模式，点击右上角「⇄」切换在线连接即可检查新增', 'Offline cache mode — switch to online via ⇄ to refresh')); return; }
   if (manual) toast('正在重新读取照片列表…');
   var ps = await fetchAllStats(function (n, pg) {
     if (pg > 1) toast('读取照片列表 第 ' + pg + ' 页 · 已获取 ' + fmt(n) + ' 张…');
@@ -5599,6 +5624,28 @@ function loadPhotographerInfo(attempt) {
 }
 async function init() {
   if (!/^\d+$/.test(ID)) { bootError('摄影师 ID 无效：' + ID); return; }  $('bootTitle').textContent = '正在扫描摄影师 ' + ID;
+  var offSnap = null;
+  try { offSnap = window.__JP_OFFLINE_SNAPSHOT__ || (window.parent && window.parent.__JP_OFFLINE_SNAPSHOT__) || null; } catch (e) {}
+  if (offSnap && Array.isArray(offSnap.base) && offSnap.base.length) {
+    window.__JP_OFFLINE_MODE__ = true;
+    BASE = offSnap.base;
+    DETAIL = offSnap.detail || {};
+    if (offSnap.photographer) PHOTOGRAPHER = Object.assign(PHOTOGRAPHER, offSnap.photographer);
+    if (PHOTOGRAPHER.cover && PHOTOGRAPHER.coverKind !== 'cover') { PHOTOGRAPHER.cover = ''; PHOTOGRAPHER.coverKind = ''; }
+    cacheTime = offSnap.updatedAt || '';
+    syncClassificationCache();
+    rebuild();
+    state.sort = detailCount ? 'uploaded_desc' : 'views_desc';
+    $('fSort').value = state.sort;
+    renderHero(); fillSelects(); apply();
+    spotInit();
+    firstRender = false;
+    document.body.classList.add('settled');
+    $('boot').classList.add('hidden');
+    updateStrip();
+    toast(tt('已加载离线缓存快照（' + BASE.length + ' 张' + (cacheTime ? ' · ' + cacheTime : '') + '）', 'Loaded offline cache (' + BASE.length + ' photos)'));
+    return;
+  }
   loadCache();
   $('bootStatus').textContent = '读取全量照片列表（photostats）…';
   try {
