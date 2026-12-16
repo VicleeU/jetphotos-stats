@@ -1513,9 +1513,136 @@ $('jpClose').addEventListener('click', function () {
 $('switchBtn').addEventListener('click', function () { guardedExit(switchPhotographer, '⇄'); });
 $('bootClose').addEventListener('click', closeOverlay);
 
+/* ---------- cookie guard: local JetPhotos cookie hygiene (HTTP 400 recovery) ---------- */
+var COOKIE_JUNK_RE = /^(?:_gd\d+_33acrossId|_33across\w*|cw-test\S*|cookietest|test_cookie|_evidon\w*|_ga(?:_\w+)?|_gid|_gcl_au|_fbp|__cfduid)$/i;
+var COOKIE_KEEP_RE = /^(?:JPSESSID|cf_clearance|__cf_bm|__cfruid|_cfuvid|PHPSESSID)$/i;
+var COOKIE_VISIBLE_BUDGET_BYTES = 6144;
+var cookieGuardLast = { ok: false, removed: 0, bytes: 0 };
+var cookieGuardCleanAt = 0;
+var lastJunkSweepAt = 0;
+function cookieGuardDoc() {
+  try { if (/^https?:$/.test(location.protocol)) return document; } catch (e) {}
+  try {
+    var p = window.parent;
+    if (p && p !== window && p.document && p.location && /^https?:$/.test(p.location.protocol)) return p.document;
+  } catch (e) {}
+  return null;
+}
+function cookieGuardByteLen(s) {
+  try { if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(s).length; } catch (e) {}
+  try { return unescape(encodeURIComponent(s)).length; } catch (e) { return String(s).length; }
+}
+function cookieGuardList(doc) {
+  var raw = '';
+  try { raw = String(doc.cookie || ''); } catch (e) { return null; }
+  var out = [];
+  if (!raw) return out;
+  var parts = raw.split(';');
+  for (var i = 0; i < parts.length; i++) {
+    var p = parts[i].replace(/^\s+|\s+$/g, '');
+    if (!p) continue;
+    var eq = p.indexOf('=');
+    if (eq < 1) continue;
+    var name = p.slice(0, eq).replace(/\s+$/g, '');
+    if (!name) continue;
+    out.push({ name: name, bytes: cookieGuardByteLen(name + '=' + p.slice(eq + 1) + '; ') });
+  }
+  return out;
+}
+function cookieGuardExpire(doc, name) {
+  var host = '', proto = '';
+  try { host = String(doc.location.hostname || ''); } catch (e) {}
+  try { proto = String(doc.location.protocol || ''); } catch (e) {}
+  var base = host.replace(/^www\./i, '');
+  var domains = [''];
+  if (base && base.indexOf('.') > 0 && !/^\d+(\.\d+){3}$/.test(base)) domains.push('; domain=.' + base);
+  var paths = ['/'];
+  try {
+    var pn = String(doc.location.pathname || '/');
+    if (pn && pn !== '/') {
+      var dir = pn.replace(/\/[^\/]*$/, '/');
+      if (dir && dir !== '/' && paths.indexOf(dir) < 0) paths.push(dir);
+    }
+  } catch (e) {}
+  var tail = '; expires=Thu, 01 Jan 1970 00:00:00 GMT; max-age=0' + (proto === 'https:' ? '; secure' : '');
+  for (var i = 0; i < paths.length; i++) {
+    for (var j = 0; j < domains.length; j++) {
+      try { doc.cookie = name + '=; path=' + paths[i] + domains[j] + tail; } catch (e) {}
+    }
+  }
+}
+function cookieGuardSweep() {
+  var doc = cookieGuardDoc();
+  if (!doc) return { ok: false, removed: 0, bytes: 0 };
+  var list = cookieGuardList(doc);
+  if (!list) return { ok: false, removed: 0, bytes: 0 };
+  var removed = 0;
+  for (var i = 0; i < list.length; i++) {
+    var c = list[i];
+    if (COOKIE_JUNK_RE.test(c.name) && !COOKIE_KEEP_RE.test(c.name)) {
+      cookieGuardExpire(doc, c.name);
+      removed++;
+    }
+  }
+  var rest = cookieGuardList(doc) || [];
+  var total = 0;
+  for (var j = 0; j < rest.length; j++) total += rest[j].bytes;
+  return { ok: true, removed: removed, bytes: total };
+}
+function cookieGuardEvict(budget) {
+  var doc = cookieGuardDoc();
+  if (!doc) return { ok: false, removed: 0, bytes: 0 };
+  var list = cookieGuardList(doc);
+  if (!list) return { ok: false, removed: 0, bytes: 0 };
+  var cap = (typeof budget === 'number' && budget > 0) ? budget : COOKIE_VISIBLE_BUDGET_BYTES;
+  var total = 0, candidates = [];
+  for (var i = 0; i < list.length; i++) {
+    total += list[i].bytes;
+    if (!COOKIE_KEEP_RE.test(list[i].name)) candidates.push(list[i]);
+  }
+  var removed = 0;
+  if (total > cap) {
+    candidates.sort(function (a, b) { return b.bytes - a.bytes; });
+    for (var j = 0; j < candidates.length && total > cap; j++) {
+      cookieGuardExpire(doc, candidates[j].name);
+      removed++;
+      total -= candidates[j].bytes;
+    }
+    var rest = cookieGuardList(doc) || [];
+    total = 0;
+    for (var k = 0; k < rest.length; k++) total += rest[k].bytes;
+  }
+  return { ok: true, removed: removed, bytes: total };
+}
+function cookieGuardClean() {
+  var res = cookieGuardSweep();
+  if (!res.ok) return res;
+  var ev = cookieGuardEvict();
+  if (ev.ok) {
+    res.removed += ev.removed;
+    res.bytes = ev.bytes;
+  }
+  if (res.removed > 0) cookieGuardCleanAt = Date.now();
+  cookieGuardLast = { ok: true, removed: res.removed, bytes: res.bytes };
+  return res;
+}
+function cookieGuardSweepThrottled() {
+  var now = Date.now();
+  if (now - lastJunkSweepAt < 30000) return;
+  lastJunkSweepAt = now;
+  try { cookieGuardSweep(); } catch (e) {}
+}
+
 /* ---------- network layer: fetch with timeout, hidden-iframe document fallback ---------- */
+function looksHardBlocked(t) {
+  if (!t) return false;
+  var head = t.slice(0, 12000);
+  return /Sorry,\s*you have been blocked|You are unable to access|Error\s*1020|Access denied/i.test(head);
+}
 function looksChallenge(t) {
-  return !t || t.length < 3000 || /cf-challenge|Just a moment|请稍候|Enable JavaScript/i.test(t.slice(0, 3000));
+  if (!t || t.length < 3000) return true;
+  var head = t.slice(0, 12000);
+  return /cf-challenge|Just a moment|请稍候|正在进行安全验证|正在验证您是否是真人|Checking your browser|cf-turnstile|challenges\.cloudflare\.com|Enable JavaScript/i.test(head);
 }
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 function iframeDoc(url) {
@@ -1524,24 +1651,32 @@ function iframeDoc(url) {
     // allow-scripts is required for the Cloudflare challenge page to run and auto-reload
     f.setAttribute('sandbox', 'allow-same-origin allow-scripts');
     f.style.cssText = 'position:absolute;left:-10000px;top:0;width:1200px;height:800px;border:0;opacity:0;pointer-events:none';
-    var settled = false, deadline = Date.now() + 22000;
+    var settled = false, loaded = false, deadline = Date.now() + 22000;
     function finish(fn, val) {
       if (settled) return;
       settled = true;
       clearInterval(timer); clearTimeout(hard);
       f.remove();
+      try { cookieGuardSweepThrottled(); } catch (e) {}
       fn(val);
     }
     function check(force) {
       if (settled) return;
-      var html = '';
-      try { html = f.contentDocument && f.contentDocument.documentElement ? f.contentDocument.documentElement.outerHTML : ''; } catch (e) {}
-      if (html && !looksChallenge(html)) { finish(resolve, html); return; }
+      var doc = null, rs = '', html = '';
+      try {
+        doc = f.contentDocument;
+        rs = doc ? String(doc.readyState || '') : '';
+        html = doc && doc.documentElement ? doc.documentElement.outerHTML : '';
+      } catch (e) {}
+      if (html && looksHardBlocked(html)) { finish(reject, { retry: false, code: 'cf-blocked' }); return; }
+      // 必须等文档加载完成（避免 readyState==='loading' 时提前读到半截 HTML 导致 parse-empty）
+      var domReady = loaded || rs === 'complete' || (rs === 'interactive' && html.indexOf('large-photo') >= 0);
+      if (domReady && html && !looksChallenge(html)) { finish(resolve, html); return; }
       if (force || Date.now() > deadline) finish(reject, { retry: true, code: 'cf-doc' });
     }
     var timer = setInterval(function () { check(false); }, 700);
     var hard = setTimeout(function () { check(true); }, 24000);
-    f.onload = function () { check(false); };
+    f.onload = function () { loaded = true; check(false); };
     f.src = url;
     document.body.appendChild(f);
   });
@@ -1555,20 +1690,59 @@ function fetchDoc(url) {
       if (settled) return;
       if (r.status === 429 || r.status === 503) { settled = true; clearTimeout(timer); reject({ retry: true, code: r.status }); return; }
       if (r.status === 404 || r.status === 410) { settled = true; clearTimeout(timer); reject({ retry: false, code: r.status }); return; }
-      if (!r.ok) { settled = true; clearTimeout(timer); reject({ retry: true, code: r.status }); return; }
+      if (r.status === 400) {
+        r.text().then(function (t) {
+          if (settled) return;
+          settled = true; clearTimeout(timer);
+          if (/Request Header Or Cookie Too Large/i.test(t)) {
+            reject({ retry: false, code: 'cookie-overflow' });
+          } else {
+            reject({ retry: true, code: 400 });
+          }
+        }, function () {
+          if (!settled) { settled = true; clearTimeout(timer); reject({ retry: true, code: 400 }); }
+        });
+        return;
+      }
+      if (!r.ok) {
+        if (r.status === 403) {
+          r.text().then(function (t) {
+            if (settled) return;
+            settled = true; clearTimeout(timer);
+            if (looksHardBlocked(t)) reject({ retry: false, code: 'cf-blocked' });
+            else reject({ retry: true, code: 403 });
+          }, function () {
+            if (!settled) { settled = true; clearTimeout(timer); reject({ retry: true, code: 403 }); }
+          });
+          return;
+        }
+        settled = true; clearTimeout(timer); reject({ retry: true, code: r.status }); return;
+      }
       r.text().then(function (t) {
         if (settled) return;
         settled = true; clearTimeout(timer);
-        if (looksChallenge(t)) reject({ retry: true, code: 'cf' });
+        if (looksHardBlocked(t)) reject({ retry: false, code: 'cf-blocked' });
+        else if (looksChallenge(t)) reject({ retry: true, code: 'cf' });
         else resolve(t);
       }, function () { if (!settled) { settled = true; clearTimeout(timer); reject({ retry: true, code: 'body' }); } });
     }, function () { if (!settled) { settled = true; clearTimeout(timer); reject({ retry: true, code: 'network' }); } });
   });
 }
 var docPreferIframe = false;
-async function loadDoc(url) {
+var iframeStreak = 0;
+async function loadDocOnce(url) {
   if (docPreferIframe) {
-    try { return await iframeDoc(url); } catch (e) { docPreferIframe = false; }
+    // 定期自动探回轻量 fetchDoc，避免一次偶发 403 后整场永久锁死在慢速 iframe 通道
+    if (++iframeStreak >= 4) {
+      docPreferIframe = false;
+      iframeStreak = 0;
+    } else {
+      try { return await iframeDoc(url); }
+      catch (e) {
+        docPreferIframe = false; iframeStreak = 0;
+        if (e && e.retry === false) throw e;
+      }
+    }
   }
   var err = null;
   try { return await fetchDoc(url); }
@@ -1582,8 +1756,30 @@ async function loadDoc(url) {
     if (err && (err.code === 429 || err.code === 503)) throw err;
   }
   // XHR/fetch is challenged while a document navigation is allowed: load it in an iframe.
-  try { var html = await iframeDoc(url); docPreferIframe = true; return html; }
-  catch (e) { if (err && err.code) e.code = err.code; throw e; }
+  try { var html = await iframeDoc(url); docPreferIframe = true; iframeStreak = 0; return html; }
+  catch (e) {
+    if (e && e.retry === false) throw e;
+    if (err && err.code) e.code = err.code;
+    throw e;
+  }
+}
+async function loadDoc(url) {
+  for (var attempt = 0; ; attempt++) {
+    try { return await loadDocOnce(url); }
+    catch (e) {
+      if (!e || e.code !== 'cookie-overflow' || attempt >= 2) throw e;
+      var cleaned = cookieGuardClean();
+      if (!cleaned.ok) throw e;
+      var recent = cleaned.removed > 0 || (Date.now() - cookieGuardCleanAt < 1500);
+      if (!recent) throw e;
+      if ($('boot') && !$('boot').classList.contains('hidden')) {
+        $('bootStatus').textContent = tt('检测到 Cookie 超出上限，已自动清理并重试…', 'Cookie header overflow — cleaned and retrying…');
+      } else if (cleaned.removed > 0) {
+        toast(tt('检测到 Cookie 超出上限，已自动清理 ' + cleaned.removed + ' 项并重试', 'Cookie header overflow — cleaned ' + cleaned.removed + ' cookie(s), retrying'));
+      }
+      await sleep(320 + Math.random() * 240);
+    }
+  }
 }
 
 /* ---------- parsing ---------- */
@@ -2296,7 +2492,12 @@ function countBy(list, key) {
 }
 function uniq(list, key) { var s = {}; list.forEach(function (p) { if (p[key]) s[p[key]] = 1; }); return Object.keys(s).length; }
 var THEME_KEY = 'jpstats.theme', THEME = 'yellow';
-try { var th0 = localStorage.getItem(THEME_KEY); if (th0 === 'yellow' || th0 === 'fr24' || th0 === 'green') THEME = th0; } catch (e) {}
+try {
+  var defTh = window.__JP_DEFAULT_THEME__ || (window.parent && window.parent.__JP_DEFAULT_THEME__);
+  if (defTh === 'yellow' || defTh === 'fr24' || defTh === 'green') THEME = defTh;
+  var th0 = localStorage.getItem(THEME_KEY);
+  if (th0 === 'yellow' || th0 === 'fr24' || th0 === 'green') THEME = th0;
+} catch (e) {}
 var THEME_META = { green: { a: '#d3f36b', rgb: '211,243,107' }, yellow: { a: '#f5c518', rgb: '245,197,24' }, fr24: { a: '#f5c518', rgb: '245,197,24' } };
 function themeAccent() { return (THEME_META[THEME] || THEME_META.green).a; }
 function themeRgb() { return (THEME_META[THEME] || THEME_META.green).rgb; }
@@ -2337,10 +2538,23 @@ function loadCache() {
 }
 function saveCache() {
   try {
-    localStorage.setItem(LS_KEY, JSON.stringify({ v: 1, id: ID, photographer: PHOTOGRAPHER, detail: DETAIL, updatedAt: new Date().toISOString().slice(0, 16).replace('T', ' ') }));
+    cacheTime = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    localStorage.setItem(LS_KEY, JSON.stringify({ v: 1, id: ID, photographer: PHOTOGRAPHER, detail: DETAIL, updatedAt: cacheTime }));
     cacheOk = true;
   } catch (e) { cacheOk = false; }
 }
+window.__JP_EXPORT_SNAPSHOT__ = function () {
+  if (!BASE || !BASE.length) return null;
+  return {
+    v: 1,
+    id: ID,
+    theme: THEME,
+    photographer: PHOTOGRAPHER,
+    base: BASE,
+    detail: DETAIL,
+    updatedAt: cacheTime || new Date().toISOString().slice(0, 16).replace('T', ' ')
+  };
+};
 
 /* ---------- rebuild & global stats ---------- */
 function rebuild() {
@@ -2721,6 +2935,7 @@ function loadPhotoCategory(v) {
   if (PHOTOGRAPHER.categoryIds && Object.prototype.hasOwnProperty.call(PHOTOGRAPHER.categoryIds, v)) {
     return Promise.resolve(PHOTOGRAPHER.categoryIds[v]);
   }
+  if (window.__JP_OFFLINE_MODE__) return Promise.resolve([]);
   return loadCategoryIds('/photographer/' + encodeURIComponent(ID) + '/photos/category/' + v).then(function (ids) {
     PHOTOGRAPHER.categoryIds = PHOTOGRAPHER.categoryIds || {};
     PHOTOGRAPHER.categoryIds[v] = ids;
@@ -4544,6 +4759,8 @@ var ERR_INFO = {
   '503': { label: '服务不可用 503', desc: 'JetPhotos 服务器暂时不可用或正在维护，稍后重试即可。', retry: true },
   'cf': { label: 'Cloudflare 拦截', desc: '人机验证拦截了自动请求。请在浏览器里手动打开任意 JetPhotos 页面完成验证，然后再点重试。', retry: true },
   'cf-doc': { label: 'Cloudflare 拦截', desc: '备用通道同样被人机验证拦截。请手动打开任意 JetPhotos 页面完成验证后重试。', retry: true },
+  'cf-blocked': { label: 'IP 被拦截', desc: '当前网络或代理出口 IP 已被 JetPhotos (Cloudflare) 硬拦截（Sorry, you have been blocked）。请将 jetphotos.com 设为直连（DIRECT）或更换干净节点后重试。', retry: false },
+  'cookie-overflow': { label: 'Cookie 溢出 400', desc: '本地 Cookie 超出 JetPhotos 请求头上限（HTTP 400），不是网络问题。引擎已自动清理可见 Cookie 并重试；若仍失败，请在浏览器站点设置中清除 jetphotos.com 的 Cookie 后重试，或改用无痕窗口打开（自动清理不影响统计台本地缓存）。', retry: true },
   '404': { label: '照片已删除 404', desc: '照片已被删除或下架，服务器返回"未找到"。重试也无法恢复，可忽略。', retry: false },
   '410': { label: '照片已删除 410', desc: '照片已被永久移除，可忽略。', retry: false },
   'parse-empty': { label: '页面无照片信息', desc: '页面返回成功，但缺少机型 / 注册号 / 缩略图（照片可能已删除、仅会员可见，或页面结构变化）。', retry: false },
@@ -4564,7 +4781,7 @@ function errBreakdown() {
     var l = errInfo(deep.errors[id]).label;
     counts[l] = (counts[l] || 0) + 1;
   });
-  var map = { '限流 429': 'rate limit 429', '服务不可用 503': 'unavailable 503', 'Cloudflare 拦截': 'Cloudflare block', '照片已删除 404': 'deleted 404', '照片已删除 410': 'deleted 410', '页面无照片信息': 'no photo data', '请求超时': 'timeout', '网络错误': 'network error' };
+  var map = { '限流 429': 'rate limit 429', '服务不可用 503': 'unavailable 503', 'Cloudflare 拦截': 'Cloudflare block', 'IP 被拦截': 'IP blocked', 'Cookie 溢出 400': 'cookie overflow 400', '照片已删除 404': 'deleted 404', '照片已删除 410': 'deleted 410', '页面无照片信息': 'no photo data', '请求超时': 'timeout', '网络错误': 'network error' };
   return Object.keys(counts).map(function (l) { return tt(l, map[l] || l) + '×' + counts[l]; }).join(' · ');
 }
 
@@ -4572,6 +4789,7 @@ function missingIds() {
   return BASE.filter(function (b) { return !DETAIL[b.id]; }).map(function (b) { return b.id; });
 }
 function startDeep(retryErrorsOnly) {
+  if (window.__JP_OFFLINE_MODE__) { toast(tt('当前为离线缓存模式，点击右上角「⇄」切换在线连接即可抓取新数据', 'Offline cache mode — switch to online via ⇄ to fetch new data')); return; }
   if (deep.status === 'running') return;
   var ids = retryErrorsOnly ? retryableErrIds() : missingIds();
   if (!ids.length) { toast(retryErrorsOnly ? '没有可重试的失败（其余为已删除等永久失败）' : '没有需要抓取的照片'); return; }
@@ -4617,8 +4835,20 @@ async function worker(wi) {
     var id = deep.queue.shift();
     if (id == null) continue;
     try {
+      var usedIframe = docPreferIframe;
       var html = await loadDoc('/photo/' + id);
-      DETAIL[id] = parseDetail(html, id);
+      try {
+        DETAIL[id] = parseDetail(html, id);
+      } catch (pe) {
+        // 若刚经过 iframe 通道仍解析为空，切回轻量 fetchDoc 复核一次，防止半载页面误判为永久失败
+        if (String((pe && pe.message) || pe) === 'parse-empty' && (usedIframe || docPreferIframe)) {
+          docPreferIframe = false; iframeStreak = 0;
+          html = await fetchDoc('/photo/' + id);
+          DETAIL[id] = parseDetail(html, id);
+        } else {
+          throw pe;
+        }
+      }
       if (!PHOTOGRAPHER.name && DETAIL[id].photographer) {
         PHOTOGRAPHER.name = DETAIL[id].photographer;
         saveCache(); renderHero();
@@ -4637,6 +4867,12 @@ async function worker(wi) {
       } else if (code === 'cf' || code === 'cf-doc') {
         deep.backoffUntil = Date.now() + 20000;
         deep.limit = 1; deep.limitUntil = Date.now() + 120000;
+      } else if (code === 'cf-blocked') {
+        deep.backoffUntil = Date.now() + 10000;
+        deep.limit = 1; deep.limitUntil = Date.now() + 60000;
+      } else if (code === 'cookie-overflow') {
+        deep.backoffUntil = Date.now() + 15000;
+        deep.limit = 1; deep.limitUntil = Date.now() + 60000;
       }
     }
     await sleep(Date.now() < deep.limitUntil
@@ -5065,6 +5301,11 @@ function spotExtMessage(ev) {
   var resp = d.resp || {};
   if (resp.ok) {
     spotRenderReport(resp.report || {});
+  } else if (resp.error === 'blocked') {
+    spotSetStatus(tt('当前出口 IP 被 FR24 拦截', 'Current IP/proxy blocked by FR24'),
+      tt('请在代理规则中将 flightradar24.com 调整分流或更换干净节点后重试。', 'Switch proxy node or adjust flightradar24.com routing, then retry.'),
+      tt('IP 被拦截', 'Blocked'));
+    $('spotRetry').hidden = false;
   } else if (resp.error === 'challenge') {
     spotSetStatus(tt('FR24 扩展需要验证', 'FR24 extension needs verification'),
       tt('请在 FR24 窗口中完成 Cloudflare 验证，然后重试。', 'Complete the Cloudflare check in the FR24 window, then retry.'),
@@ -5089,6 +5330,10 @@ function spotExtDetect() {
   }, 800);
 }
 function spotOpenPopup(focus) {
+  if (window.__JP_OFFLINE_MODE__) {
+    toast(tt('当前为离线缓存模式，切回在线连接后可使用 FR24 实时查询', 'Offline cache mode — switch to online to query FR24'));
+    return false;
+  }
   if (spotWin && !spotWin.closed) {
     spotReady = false;
     spotSend({ type: 'hello' });
@@ -5443,6 +5688,7 @@ function bootError(msg) {
   document.querySelector('.boot-radar').style.display = 'none';
 }
 async function refreshBase(manual) {
+  if (window.__JP_OFFLINE_MODE__) { toast(tt('当前为离线缓存模式，点击右上角「⇄」切换在线连接即可检查新增', 'Offline cache mode — switch to online via ⇄ to refresh')); return; }
   if (manual) toast('正在重新读取照片列表…');
   var ps = await fetchAllStats(function (n, pg) {
     if (pg > 1) toast('读取照片列表 第 ' + pg + ' 页 · 已获取 ' + fmt(n) + ' 张…');
@@ -5538,7 +5784,30 @@ function loadPhotographerInfo(attempt) {
 }
 async function init() {
   if (!/^\d+$/.test(ID)) { bootError('摄影师 ID 无效：' + ID); return; }  $('bootTitle').textContent = '正在扫描摄影师 ' + ID;
+  var offSnap = null;
+  try { offSnap = window.__JP_OFFLINE_SNAPSHOT__ || (window.parent && window.parent.__JP_OFFLINE_SNAPSHOT__) || null; } catch (e) {}
+  if (offSnap && Array.isArray(offSnap.base) && offSnap.base.length) {
+    window.__JP_OFFLINE_MODE__ = true;
+    BASE = offSnap.base;
+    DETAIL = offSnap.detail || {};
+    if (offSnap.photographer) PHOTOGRAPHER = Object.assign(PHOTOGRAPHER, offSnap.photographer);
+    if (PHOTOGRAPHER.cover && PHOTOGRAPHER.coverKind !== 'cover') { PHOTOGRAPHER.cover = ''; PHOTOGRAPHER.coverKind = ''; }
+    cacheTime = offSnap.updatedAt || '';
+    syncClassificationCache();
+    rebuild();
+    state.sort = detailCount ? 'uploaded_desc' : 'views_desc';
+    $('fSort').value = state.sort;
+    renderHero(); fillSelects(); apply();
+    spotInit();
+    firstRender = false;
+    document.body.classList.add('settled');
+    $('boot').classList.add('hidden');
+    updateStrip();
+    toast(tt('已加载离线缓存快照（' + BASE.length + ' 张' + (cacheTime ? ' · ' + cacheTime : '') + '）', 'Loaded offline cache (' + BASE.length + ' photos)'));
+    return;
+  }
   loadCache();
+  try { cookieGuardClean(); } catch (e) {}
   $('bootStatus').textContent = '读取全量照片列表（photostats）…';
   try {
     var ps = await fetchAllStats(function (n, pg) {
@@ -5573,7 +5842,16 @@ async function init() {
       if (url) { PHOTOGRAPHER.cover = url; PHOTOGRAPHER.coverKind = 'cover'; saveCache(); renderHero(); }
     });
   } catch (e) {
-    bootError('无法读取 JetPhotos 数据（' + String((e && e.code) || e.message || e) + '）。请确认网络正常后重试；若持续失败，可能是触发了临时访问限制，等几分钟再试。');
+    var code = String((e && e.code) || (e && e.message) || e);
+    if (code === 'cookie-overflow') {
+      var cleanedN = cookieGuardLast && cookieGuardLast.ok ? cookieGuardLast.removed : 0;
+      var hint = cleanedN > 0
+        ? '已自动清理 ' + cleanedN + ' 项 Cookie，但仍超出请求头上限。'
+        : '自动清理未能减少 Cookie（相关 Cookie 可能由浏览器以 HttpOnly 方式保存）。';
+      bootError('统计台本地 Cookie 已超出 JetPhotos 请求头上限（HTTP 400），不是网络问题。' + hint + '自动清理只删除站点 Cookie，不影响统计台本地缓存；请在浏览器站点设置中清除 jetphotos.com 的 Cookie 后点击“重试”（会同时清除本地缓存，可先在菜单导出离线快照），或改用无痕窗口打开。');
+    } else {
+      bootError('无法读取 JetPhotos 数据（' + code + '）。请确认网络正常后重试；若持续失败，可能是触发了临时访问限制，等几分钟再试。');
+    }
   }
 }
 $('bootRetry').addEventListener('click', function () {
