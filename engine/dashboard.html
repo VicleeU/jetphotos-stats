@@ -1510,6 +1510,126 @@ $('jpClose').addEventListener('click', function () {
 $('switchBtn').addEventListener('click', function () { guardedExit(switchPhotographer, '⇄'); });
 $('bootClose').addEventListener('click', closeOverlay);
 
+/* ---------- cookie guard: local JetPhotos cookie hygiene (HTTP 400 recovery) ---------- */
+var COOKIE_JUNK_RE = /^(?:_gd\d+_33acrossId|_33across\w*|cw-test\S*|cookietest|test_cookie|_evidon\w*|_ga(?:_\w+)?|_gid|_gcl_au|_fbp|__cfduid)$/i;
+var COOKIE_KEEP_RE = /^(?:JPSESSID|cf_clearance|__cf_bm|__cfruid|_cfuvid|PHPSESSID)$/i;
+var COOKIE_VISIBLE_BUDGET_BYTES = 6144;
+var cookieGuardLast = { ok: false, removed: 0, bytes: 0 };
+var cookieGuardCleanAt = 0;
+var lastJunkSweepAt = 0;
+function cookieGuardDoc() {
+  try { if (/^https?:$/.test(location.protocol)) return document; } catch (e) {}
+  try {
+    var p = window.parent;
+    if (p && p !== window && p.document && p.location && /^https?:$/.test(p.location.protocol)) return p.document;
+  } catch (e) {}
+  return null;
+}
+function cookieGuardByteLen(s) {
+  try { if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(s).length; } catch (e) {}
+  try { return unescape(encodeURIComponent(s)).length; } catch (e) { return String(s).length; }
+}
+function cookieGuardList(doc) {
+  var raw = '';
+  try { raw = String(doc.cookie || ''); } catch (e) { return null; }
+  var out = [];
+  if (!raw) return out;
+  var parts = raw.split(';');
+  for (var i = 0; i < parts.length; i++) {
+    var p = parts[i].replace(/^\s+|\s+$/g, '');
+    if (!p) continue;
+    var eq = p.indexOf('=');
+    if (eq < 1) continue;
+    var name = p.slice(0, eq).replace(/\s+$/g, '');
+    if (!name) continue;
+    out.push({ name: name, bytes: cookieGuardByteLen(name + '=' + p.slice(eq + 1) + '; ') });
+  }
+  return out;
+}
+function cookieGuardExpire(doc, name) {
+  var host = '', proto = '';
+  try { host = String(doc.location.hostname || ''); } catch (e) {}
+  try { proto = String(doc.location.protocol || ''); } catch (e) {}
+  var base = host.replace(/^www\./i, '');
+  var domains = [''];
+  if (base && base.indexOf('.') > 0 && !/^\d+(\.\d+){3}$/.test(base)) domains.push('; domain=.' + base);
+  var paths = ['/'];
+  try {
+    var pn = String(doc.location.pathname || '/');
+    if (pn && pn !== '/') {
+      var dir = pn.replace(/\/[^\/]*$/, '/');
+      if (dir && dir !== '/' && paths.indexOf(dir) < 0) paths.push(dir);
+    }
+  } catch (e) {}
+  var tail = '; expires=Thu, 01 Jan 1970 00:00:00 GMT; max-age=0' + (proto === 'https:' ? '; secure' : '');
+  for (var i = 0; i < paths.length; i++) {
+    for (var j = 0; j < domains.length; j++) {
+      try { doc.cookie = name + '=; path=' + paths[i] + domains[j] + tail; } catch (e) {}
+    }
+  }
+}
+function cookieGuardSweep() {
+  var doc = cookieGuardDoc();
+  if (!doc) return { ok: false, removed: 0, bytes: 0 };
+  var list = cookieGuardList(doc);
+  if (!list) return { ok: false, removed: 0, bytes: 0 };
+  var removed = 0;
+  for (var i = 0; i < list.length; i++) {
+    var c = list[i];
+    if (COOKIE_JUNK_RE.test(c.name) && !COOKIE_KEEP_RE.test(c.name)) {
+      cookieGuardExpire(doc, c.name);
+      removed++;
+    }
+  }
+  var rest = cookieGuardList(doc) || [];
+  var total = 0;
+  for (var j = 0; j < rest.length; j++) total += rest[j].bytes;
+  return { ok: true, removed: removed, bytes: total };
+}
+function cookieGuardEvict(budget) {
+  var doc = cookieGuardDoc();
+  if (!doc) return { ok: false, removed: 0, bytes: 0 };
+  var list = cookieGuardList(doc);
+  if (!list) return { ok: false, removed: 0, bytes: 0 };
+  var cap = (typeof budget === 'number' && budget > 0) ? budget : COOKIE_VISIBLE_BUDGET_BYTES;
+  var total = 0, candidates = [];
+  for (var i = 0; i < list.length; i++) {
+    total += list[i].bytes;
+    if (!COOKIE_KEEP_RE.test(list[i].name)) candidates.push(list[i]);
+  }
+  var removed = 0;
+  if (total > cap) {
+    candidates.sort(function (a, b) { return b.bytes - a.bytes; });
+    for (var j = 0; j < candidates.length && total > cap; j++) {
+      cookieGuardExpire(doc, candidates[j].name);
+      removed++;
+      total -= candidates[j].bytes;
+    }
+    var rest = cookieGuardList(doc) || [];
+    total = 0;
+    for (var k = 0; k < rest.length; k++) total += rest[k].bytes;
+  }
+  return { ok: true, removed: removed, bytes: total };
+}
+function cookieGuardClean() {
+  var res = cookieGuardSweep();
+  if (!res.ok) return res;
+  var ev = cookieGuardEvict();
+  if (ev.ok) {
+    res.removed += ev.removed;
+    res.bytes = ev.bytes;
+  }
+  if (res.removed > 0) cookieGuardCleanAt = Date.now();
+  cookieGuardLast = { ok: true, removed: res.removed, bytes: res.bytes };
+  return res;
+}
+function cookieGuardSweepThrottled() {
+  var now = Date.now();
+  if (now - lastJunkSweepAt < 30000) return;
+  lastJunkSweepAt = now;
+  try { cookieGuardSweep(); } catch (e) {}
+}
+
 /* ---------- network layer: fetch with timeout, hidden-iframe document fallback ---------- */
 function looksHardBlocked(t) {
   if (!t) return false;
@@ -1534,6 +1654,7 @@ function iframeDoc(url) {
       settled = true;
       clearInterval(timer); clearTimeout(hard);
       f.remove();
+      try { cookieGuardSweepThrottled(); } catch (e) {}
       fn(val);
     }
     function check(force) {
@@ -1570,7 +1691,7 @@ function fetchDoc(url) {
         r.text().then(function (t) {
           if (settled) return;
           settled = true; clearTimeout(timer);
-          if (/Request Header Or Cookie Too Large|400 Bad Request/i.test(t)) {
+          if (/Request Header Or Cookie Too Large/i.test(t)) {
             reject({ retry: false, code: 'cookie-overflow' });
           } else {
             reject({ retry: true, code: 400 });
@@ -1606,7 +1727,7 @@ function fetchDoc(url) {
 }
 var docPreferIframe = false;
 var iframeStreak = 0;
-async function loadDoc(url) {
+async function loadDocOnce(url) {
   if (docPreferIframe) {
     // 定期自动探回轻量 fetchDoc，避免一次偶发 403 后整场永久锁死在慢速 iframe 通道
     if (++iframeStreak >= 4) {
@@ -1637,6 +1758,24 @@ async function loadDoc(url) {
     if (e && e.retry === false) throw e;
     if (err && err.code) e.code = err.code;
     throw e;
+  }
+}
+async function loadDoc(url) {
+  for (var attempt = 0; ; attempt++) {
+    try { return await loadDocOnce(url); }
+    catch (e) {
+      if (!e || e.code !== 'cookie-overflow' || attempt >= 2) throw e;
+      var cleaned = cookieGuardClean();
+      if (!cleaned.ok) throw e;
+      var recent = cleaned.removed > 0 || (Date.now() - cookieGuardCleanAt < 1500);
+      if (!recent) throw e;
+      if ($('boot') && !$('boot').classList.contains('hidden')) {
+        $('bootStatus').textContent = tt('检测到 Cookie 超出上限，已自动清理并重试…', 'Cookie header overflow — cleaned and retrying…');
+      } else if (cleaned.removed > 0) {
+        toast(tt('检测到 Cookie 超出上限，已自动清理 ' + cleaned.removed + ' 项并重试', 'Cookie header overflow — cleaned ' + cleaned.removed + ' cookie(s), retrying'));
+      }
+      await sleep(320 + Math.random() * 240);
+    }
   }
 }
 
@@ -4618,6 +4757,7 @@ var ERR_INFO = {
   'cf': { label: 'Cloudflare 拦截', desc: '人机验证拦截了自动请求。请在浏览器里手动打开任意 JetPhotos 页面完成验证，然后再点重试。', retry: true },
   'cf-doc': { label: 'Cloudflare 拦截', desc: '备用通道同样被人机验证拦截。请手动打开任意 JetPhotos 页面完成验证后重试。', retry: true },
   'cf-blocked': { label: 'IP 被拦截', desc: '当前网络或代理出口 IP 已被 JetPhotos (Cloudflare) 硬拦截（Sorry, you have been blocked）。请将 jetphotos.com 设为直连（DIRECT）或更换干净节点后重试。', retry: false },
+  'cookie-overflow': { label: 'Cookie 溢出 400', desc: '本地 Cookie 超出 JetPhotos 请求头上限（HTTP 400），不是网络问题。引擎已自动清理可见 Cookie 并重试；若仍失败，请在浏览器站点设置中清除 jetphotos.com 的 Cookie 后重试，或改用无痕窗口打开（自动清理不影响统计台本地缓存）。', retry: true },
   '404': { label: '照片已删除 404', desc: '照片已被删除或下架，服务器返回"未找到"。重试也无法恢复，可忽略。', retry: false },
   '410': { label: '照片已删除 410', desc: '照片已被永久移除，可忽略。', retry: false },
   'parse-empty': { label: '页面无照片信息', desc: '页面返回成功，但缺少机型 / 注册号 / 缩略图（照片可能已删除、仅会员可见，或页面结构变化）。', retry: false },
@@ -4638,7 +4778,7 @@ function errBreakdown() {
     var l = errInfo(deep.errors[id]).label;
     counts[l] = (counts[l] || 0) + 1;
   });
-  var map = { '限流 429': 'rate limit 429', '服务不可用 503': 'unavailable 503', 'Cloudflare 拦截': 'Cloudflare block', 'IP 被拦截': 'IP blocked', '照片已删除 404': 'deleted 404', '照片已删除 410': 'deleted 410', '页面无照片信息': 'no photo data', '请求超时': 'timeout', '网络错误': 'network error' };
+  var map = { '限流 429': 'rate limit 429', '服务不可用 503': 'unavailable 503', 'Cloudflare 拦截': 'Cloudflare block', 'IP 被拦截': 'IP blocked', 'Cookie 溢出 400': 'cookie overflow 400', '照片已删除 404': 'deleted 404', '照片已删除 410': 'deleted 410', '页面无照片信息': 'no photo data', '请求超时': 'timeout', '网络错误': 'network error' };
   return Object.keys(counts).map(function (l) { return tt(l, map[l] || l) + '×' + counts[l]; }).join(' · ');
 }
 
@@ -4726,6 +4866,9 @@ async function worker(wi) {
         deep.limit = 1; deep.limitUntil = Date.now() + 120000;
       } else if (code === 'cf-blocked') {
         deep.backoffUntil = Date.now() + 10000;
+        deep.limit = 1; deep.limitUntil = Date.now() + 60000;
+      } else if (code === 'cookie-overflow') {
+        deep.backoffUntil = Date.now() + 15000;
         deep.limit = 1; deep.limitUntil = Date.now() + 60000;
       }
     }
@@ -5661,6 +5804,7 @@ async function init() {
     return;
   }
   loadCache();
+  try { cookieGuardClean(); } catch (e) {}
   $('bootStatus').textContent = '读取全量照片列表（photostats）…';
   try {
     var ps = await fetchAllStats(function (n, pg) {
@@ -5697,7 +5841,11 @@ async function init() {
   } catch (e) {
     var code = String((e && e.code) || (e && e.message) || e);
     if (code === 'cookie-overflow') {
-      bootError('统计台本地 Cookie 已超出 JetPhotos 请求头上限（HTTP 400），不是网络问题。主程序会自动清理并重载；若仍停在此页，请点击“重试”，或关闭统计台后重新打开。');
+      var cleanedN = cookieGuardLast && cookieGuardLast.ok ? cookieGuardLast.removed : 0;
+      var hint = cleanedN > 0
+        ? '已自动清理 ' + cleanedN + ' 项 Cookie，但仍超出请求头上限。'
+        : '自动清理未能减少 Cookie（相关 Cookie 可能由浏览器以 HttpOnly 方式保存）。';
+      bootError('统计台本地 Cookie 已超出 JetPhotos 请求头上限（HTTP 400），不是网络问题。' + hint + '自动清理只删除站点 Cookie，不影响统计台本地缓存；请在浏览器站点设置中清除 jetphotos.com 的 Cookie 后点击“重试”（会同时清除本地缓存，可先在菜单导出离线快照），或改用无痕窗口打开。');
     } else {
       bootError('无法读取 JetPhotos 数据（' + code + '）。请确认网络正常后重试；若持续失败，可能是触发了临时访问限制，等几分钟再试。');
     }

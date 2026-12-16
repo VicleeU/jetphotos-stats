@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.9.10 — 2026-12-17
+
+- Added a client-side JetPhotos Cookie guard for the upstream browser runtime. On dashboard start and after hidden-iframe page loads it deletes known ad/tracking cookies visible to the page (`_gd<ts>_33acrossId`, `_33across*`, `_ga*`, `_fbp`, etc.), and when visible cookies exceed a 6 KB budget it evicts the largest non-whitelisted ones while protecting `JPSESSID`, `cf_clearance` and `__cf_bm`. Inside the `srcdoc` dashboard iframe it operates on the same-origin parent document, so it works for userscript, bookmarklet and desktop-hosted engines alike.
+- When JetPhotos returns HTTP 400 `Request Header Or Cookie Too Large`, the engine now self-heals: it cleans visible cookies, retries the request up to twice, and only then shows manual-clear instructions. Deep fetch treats `cookie-overflow` as a retryable error with backoff. The 400 classifier is tightened to the nginx cookie-overflow text so ordinary 400 responses are not misclassified.
+- Removed the desktop-only “主程序会自动清理” wording from the upstream boot error; the engine now performs the cleanup itself in the browser.
+
 ## 2.9.9 — 2026-12-13
 
 - Fixed `iframeDoc()` reading half-loaded photo pages before `onload` / `readyState === 'complete'`, which previously caused false permanent `页面无照片信息` (`parse-empty`) failures whenever fallback iframe mode was active.

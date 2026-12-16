@@ -18,6 +18,17 @@ jetphotos.com page
 
 All fetching and computation happen in the visitor's browser. There is no backend.
 
+### Cookie hygiene (2.9.10)
+
+The dashboard carries a small, dependency-free Cookie guard. It only touches JS-visible cookies on the current `jetphotos.com` origin (inside the `srcdoc` iframe it uses the same-origin parent document):
+
+- sweep known ad/tracking cookies (`_gd<ts>_33acrossId`, `_33across*`, `_ga*`, `_fbp`, …) on start and after hidden-iframe loads;
+- keep `JPSESSID`, `cf_clearance`, `__cf_bm` (plus Cloudflare/PHP helpers) on a protected list;
+- if the remaining visible cookies exceed 6 KB, evict the largest non-protected ones;
+- on HTTP 400 `Request Header Or Cookie Too Large`, clean, retry up to twice, then show manual instructions.
+
+This is local error recovery from the 8 KB nginx request-header limit, not a scraping bypass. HttpOnly cookies cannot be removed from page JS; when only they dominate the header the UI tells the user to clear cookies for `jetphotos.com` (or use a private window).
+
 ## Repository
 
 ```text

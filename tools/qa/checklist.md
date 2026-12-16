@@ -10,6 +10,12 @@ Run before each release. Use a local server and synthetic data where possible.
 - [ ] Install page userscript card shows both the Greasy Fork install button and the file download, with matching version.
 - [ ] No personal data, logs, caches or `dist/` files are staged.
 
+## Cookie guard (2.9.10)
+
+- [ ] `node tools/qa/cookie-guard.test.js` passes.
+- [ ] On a `jetphotos.com` page with seeded junk cookies (`_gd…_33acrossId`, `_ga`, `_fbp`), opening the dashboard removes them and keeps `JPSESSID` / `cf_clearance` / `__cf_bm`.
+- [ ] With a seeded HTTP 400 `Request Header Or Cookie Too Large` response, the dashboard cleans, retries automatically, and only shows the manual-clear error after retries fail (no “主程序会自动清理” wording).
+
 ## Desktop
 
 - [ ] Install page loads at 1440 px; bookmark and userscript cards align.
