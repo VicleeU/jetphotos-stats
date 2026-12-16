@@ -1566,6 +1566,20 @@ function fetchDoc(url) {
       if (settled) return;
       if (r.status === 429 || r.status === 503) { settled = true; clearTimeout(timer); reject({ retry: true, code: r.status }); return; }
       if (r.status === 404 || r.status === 410) { settled = true; clearTimeout(timer); reject({ retry: false, code: r.status }); return; }
+      if (r.status === 400) {
+        r.text().then(function (t) {
+          if (settled) return;
+          settled = true; clearTimeout(timer);
+          if (/Request Header Or Cookie Too Large|400 Bad Request/i.test(t)) {
+            reject({ retry: false, code: 'cookie-overflow' });
+          } else {
+            reject({ retry: true, code: 400 });
+          }
+        }, function () {
+          if (!settled) { settled = true; clearTimeout(timer); reject({ retry: true, code: 400 }); }
+        });
+        return;
+      }
       if (!r.ok) {
         if (r.status === 403) {
           r.text().then(function (t) {
@@ -5681,7 +5695,12 @@ async function init() {
       if (url) { PHOTOGRAPHER.cover = url; PHOTOGRAPHER.coverKind = 'cover'; saveCache(); renderHero(); }
     });
   } catch (e) {
-    bootError('无法读取 JetPhotos 数据（' + String((e && e.code) || e.message || e) + '）。请确认网络正常后重试；若持续失败，可能是触发了临时访问限制，等几分钟再试。');
+    var code = String((e && e.code) || (e && e.message) || e);
+    if (code === 'cookie-overflow') {
+      bootError('统计台本地 Cookie 已超出 JetPhotos 请求头上限（HTTP 400），不是网络问题。主程序会自动清理并重载；若仍停在此页，请点击“重试”，或关闭统计台后重新打开。');
+    } else {
+      bootError('无法读取 JetPhotos 数据（' + code + '）。请确认网络正常后重试；若持续失败，可能是触发了临时访问限制，等几分钟再试。');
+    }
   }
 }
 $('bootRetry').addEventListener('click', function () {
