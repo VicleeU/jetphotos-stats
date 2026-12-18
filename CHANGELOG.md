@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.9.13 — 2026-12-18
+
+- Fixed the stuck yellow highlight on hero badges: clicking an already-active badge now toggles the filter off (and the highlight with it) instead of re-applying the same filter.
+- Fixed the photographer name showing "Photo results": the search-page title was treated as a name and, since 2.9.12 fetches the profile in parallel, it could overwrite the real name that had already arrived. Generic titles ("Photo results", "Photo search", etc.) are now rejected as names, the profile title pattern `<name> aviation photos on JetPhotos` is parsed first, and the list-page fallback no longer overwrites an already-known name.
+
 ## 2.9.12 — 2026-12-18
 
 - Badges are now fetched with priority: the photographer profile page (which carries the badge list) loads in parallel with the photo-list scan instead of after it, and the per-badge category ID lists start the moment the profile arrives — badge filters unlock several seconds earlier. A profile fetch that failed during the scan is retried once when the scan finishes.
