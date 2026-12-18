@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.9.16 — 2026-12-19
+
+- Progressive startup: the dashboard now opens as soon as the first page of the photo list arrives (about 30 photos, a few seconds) instead of waiting on the boot screen for every page to be fetched. Remaining pages keep loading in the background and the charts, KPIs, filters and gallery refresh in batches (coalesced to at most one re-render every ~0.8s) while a status strip shows progress ("Loading photo list · N photos · page P"). Your current filters, scroll position and expanded panels are preserved during refreshes.
+- If a page fails mid-scan after the UI is already open, the loaded photos stay usable, the strip shows the interruption with the error code, and a "Resume" button continues from the failed page (already-loaded rows are kept and de-duplicated). Pre-enter failures still show the classic boot error screen; cookie-overflow guidance is unchanged.
+- Internal: `fetchAllStats` accepts a start page and seed rows (for resume), and passes the accumulated rows + first-page HTML to its page callback. Adds `tools/qa/progressive-scan.test.js` (22 checks covering enter/refresh/finish/resume/error paths).
+
 ## 2.9.15 — 2026-12-18
 
 - The landing panel now defaults to the logged-in viewer's own photographer ID instead of the ID scraped from page content links. Detection reads the logged-in user's profile link from the new site's header navigation (present only when signed in; the anonymous header has no photographer links), retries briefly while SPA headers finish rendering, and falls back to scraping `/settings` (login-gated, redirects to `/login` when anonymous). Page-photographer detection and saved/last ID remain as fallbacks, and a manually edited input is never overwritten.

@@ -1864,22 +1864,24 @@ function statsPageUrl(url, n) {
   if (/[?&]page=\d+/i.test(url)) return url.replace(/([?&]page=)\d+/i, '$1' + n);
   return url + (url.indexOf('?') > -1 ? '&' : '?') + 'page=' + n;
 }
-async function fetchAllStats(onPage) {
-  var url = '/search?photographer-group=' + encodeURIComponent('photographer;' + ID) + '&sort-order=0&page=1';
-  var rows = [], seen = {}, page = 1, firstHtml = '';
+async function fetchAllStats(onPage, startPage, seedRows) {
+  var page = Math.max(1, startPage || 1);
+  var url = statsPageUrl('/search?photographer-group=' + encodeURIComponent('photographer;' + ID) + '&sort-order=0&page=1', page);
+  var rows = (seedRows || []).slice(), seen = {}, firstHtml = '', firstPage = page === 1;
+  rows.forEach(function (r) { seen[r.id] = 1; });
   for (var guard = 0; guard < 500; guard++) {
     var html = await loadDoc(url);
-    if (page === 1) firstHtml = html;
+    if (firstPage) firstHtml = html;
     var doc = new DOMParser().parseFromString(html, 'text/html');
     var batch = parseSearchDoc(doc);
     var added = 0;
     batch.forEach(function (r) { if (!seen[r.id]) { seen[r.id] = 1; rows.push(r); added++; } });
-    if (onPage) onPage(rows.length, page);
+    if (onPage) onPage(rows.length, page, rows, firstPage ? html : '');
     if (!batch.length || !added) break;
     var next = statsNextUrl(doc, url);
     if (!next && batch.length >= 30) next = statsPageUrl(url, page + 1);
     if (!next) break;
-    url = next; page++;
+    url = next; page++; firstPage = false;
     await sleep(400 + Math.random() * 300);
   }
   return { rows: rows, html: firstHtml };
@@ -4977,6 +4979,17 @@ function updateStrip() {
   }
   acts.innerHTML = '';
   barWrap.hidden = true;
+  if (baseScan && deep.status !== 'running') {
+    if (baseScan.err) {
+      title.innerHTML = '⚠ ' + tt('列表载入中断', 'List loading interrupted') + ' · <b>' + fmt(baseScan.loaded) + '</b> ' + tt('张', 'photos') + ' · ' + tt('第 ' + baseScan.pages + ' 页已完成', 'page ' + baseScan.pages + ' done');
+      sub.textContent = tt('已加载的数据可正常使用；点击右侧按钮从第 ' + (baseScan.pages + 1) + ' 页继续补抓', 'Loaded data is usable — resume from page ' + (baseScan.pages + 1)) + ' · ' + baseScan.err;
+      acts.appendChild(btn('cyan', '▶ ' + tt('继续补抓', 'Resume'), function () { resumeBaseScan(); }));
+    } else {
+      title.innerHTML = '⚡ ' + tt('正在载入照片列表', 'Loading photo list') + ' · <b>' + fmt(baseScan.loaded) + '</b> ' + tt('张', 'photos') + ' · ' + tt('第 ' + baseScan.pages + ' 页', 'page ' + baseScan.pages);
+      sub.textContent = tt('图表会随数据到达自动刷新，无需等待', 'Charts refresh as pages arrive — no need to wait');
+    }
+    return;
+  }
   if (st === 'running') {
     var pct = deep.total ? 100 * deep.done / deep.total : 0;
     var elapsed = (Date.now() - deep.startedAt) / 1000;
@@ -5880,6 +5893,119 @@ function loadPhotographerInfo(attempt) {
     if (attempt < 2) setTimeout(function () { loadPhotographerInfo(attempt + 1); }, 3000 + attempt * 4000);
   });
 }
+/* ---------- progressive base scan: enter the dashboard on page 1, stream the rest ---------- */
+var baseScan = null;   // 进行中：{ pages, loaded, err, entered, firstHtml, rows }
+var baseScanTimer = null;
+function enterDashboard() {
+  var psName = '';
+  try { psName = parsePhotographer((baseScan && baseScan.firstHtml) || '').name || ''; } catch (e) {}
+  // 列表页只是兜底名字来源：主页（并行抓取）可能已写入真名，不要反向覆盖
+  if (psName && (!PHOTOGRAPHER.name || /^摄影师 /.test(PHOTOGRAPHER.name))) PHOTOGRAPHER.name = psName;
+  else if (!PHOTOGRAPHER.name && /^摄影师 /.test(PHOTOGRAPHER.name || '')) PHOTOGRAPHER.name = '';
+  saveCache();
+  syncClassificationCache();
+  rebuild();
+  state.sort = (detailCount || PHOTOS.some(function (p) { return p.uploaded || p.date; })) ? 'uploaded_desc' : 'views_desc';
+  $('fSort').value = state.sort;
+  renderHero(); fillSelects(); apply();
+  spotInit();
+  firstRender = false;
+  document.body.classList.add('settled');
+  $('boot').classList.add('hidden');
+  updateStrip();
+  if (detailCount) toast('已加载本地缓存：' + detailCount + ' 张详情');
+  if (!phInfoDone) loadPhotographerInfo(0); // 主页早前失败时的兜底重试
+}
+function scanRefreshNow() {
+  if (!baseScan) return;
+  syncClassificationCache();
+  rebuild();
+  renderHero(); fillSelects(); applyKeepShown();
+  updateStrip();
+}
+function scheduleScanRefresh() {
+  if (baseScanTimer) return;
+  baseScanTimer = setTimeout(function () {
+    baseScanTimer = null;
+    if (!baseScan || !baseScan.entered) return;
+    scanRefreshNow();
+  }, 800);
+}
+function finishBaseScan(rows) {
+  clearTimeout(baseScanTimer); baseScanTimer = null;
+  BASE = rows;
+  baseScan = null;
+  syncClassificationCache();
+  rebuild();
+  renderHero(); fillSelects(); applyKeepShown();
+  loadOfficialClassification();
+  loadBadgeCategories();
+  loadPhotoCategory('128');
+  loadPhotoCategory('64');
+  updateStrip();
+  saveCache();
+  toast(tt('照片列表已全部载入 · 共 ' + fmt(rows.length) + ' 张', 'Full photo list loaded · ' + fmt(rows.length) + ' photos'));
+  probeCoverFromIframe().then(function (url) {
+    if (url) { PHOTOGRAPHER.cover = url; PHOTOGRAPHER.coverKind = 'cover'; saveCache(); renderHero(); }
+  });
+}
+function resumeBaseScan() {
+  if (!baseScan || !baseScan.entered || !baseScan.err) return;
+  var from = baseScan.pages + 1;
+  baseScan.err = '';
+  updateStrip();
+  runBaseScan(from, baseScan.rows || BASE);
+}
+async function runBaseScan(startPage, seedRows) {
+  if (!baseScan) baseScan = { pages: 0, loaded: 0, err: '', entered: false, firstHtml: '', rows: [] };
+  baseScan.err = '';
+  clearTimeout(baseScanTimer); baseScanTimer = null;
+  try {
+    var ps = await fetchAllStats(function (n, pg, rows, html) {
+      baseScan.pages = pg;
+      baseScan.loaded = n;
+      baseScan.rows = rows;
+      if (html && !baseScan.firstHtml) baseScan.firstHtml = html;
+      if (!baseScan.entered) {
+        if (!rows.length) return;
+        baseScan.entered = true;
+        BASE = rows.slice();
+        enterDashboard();
+        return;
+      }
+      BASE = rows.slice();
+      scheduleScanRefresh();
+    }, startPage, seedRows);
+    if (!baseScan || !baseScan.entered) {
+      // 进入 UI 之前就一页都没拿到：沿用传统启动屏报错
+      baseScan = null;
+      bootError('未找到该摄影师的照片。请检查 ID 是否正确，或稍后重试（可能触发了 JetPhotos 的临时访问限制）。');
+      return;
+    }
+    finishBaseScan(ps.rows);
+  } catch (e) {
+    var code = String((e && e.code) || (e && e.message) || e);
+    if (baseScan && baseScan.entered) {
+      // UI 已进入：保留已加载数据，标记中断，等用户点「继续补抓」
+      baseScan.err = code || 'error';
+      clearTimeout(baseScanTimer); baseScanTimer = null;
+      updateStrip();
+      saveCache();
+      toast(tt('列表载入中断（' + code + '）· 已加载 ' + fmt(baseScan.loaded) + ' 张，可点击「继续补抓」', 'List loading interrupted (' + code + ') · ' + baseScan.loaded + ' photos loaded — tap Resume'));
+      return;
+    }
+    baseScan = null;
+    if (code === 'cookie-overflow') {
+      var cleanedN = cookieGuardLast && cookieGuardLast.ok ? cookieGuardLast.removed : 0;
+      var hint = cleanedN > 0
+        ? '已自动清理 ' + cleanedN + ' 项 Cookie，但仍超出请求头上限。'
+        : '自动清理未能减少 Cookie（相关 Cookie 可能由浏览器以 HttpOnly 方式保存）。';
+      bootError('统计台本地 Cookie 已超出 JetPhotos 请求头上限（HTTP 400），不是网络问题。' + hint + '自动清理只删除站点 Cookie，不影响统计台本地缓存；请在浏览器站点设置中清除 jetphotos.com 的 Cookie 后点击“重试”（会同时清除本地缓存，可先在菜单导出离线快照），或改用无痕窗口打开。');
+    } else {
+      bootError('无法读取 JetPhotos 数据（' + code + '）。请确认网络正常后重试；若持续失败，可能是触发了临时访问限制，等几分钟再试。');
+    }
+  }
+}
 async function init() {
   if (!/^\d+$/.test(ID)) { bootError('摄影师 ID 无效：' + ID); return; }  $('bootTitle').textContent = '正在扫描摄影师 ' + ID;
   var offSnap = null;
@@ -5909,51 +6035,9 @@ async function init() {
   // 徽章优先：主页（含徽章列表）与照片列表并行抓取，主页一到手徽章分类立即开跑
   loadPhotographerInfo(0);
   $('bootStatus').textContent = '读取全量照片列表…';
-  try {
-    var ps = await fetchAllStats(function (n, pg) {
-      $('bootStatus').textContent = pg > 1
-        ? '读取照片列表 第 ' + pg + ' 页 · 已获取 ' + fmt(n) + ' 张…'
-        : '读取全量照片列表…';
-    });
-    BASE = ps.rows;
-    if (!BASE.length) { bootError('未找到该摄影师的照片。请检查 ID 是否正确，或稍后重试（可能触发了 JetPhotos 的临时访问限制）。'); return; }
-    var psName = '';
-    try { psName = parsePhotographer(ps.html).name || ''; } catch (e) {}
-    // 列表页只是兜底名字来源：主页（并行抓取）可能已写入真名，不要反向覆盖
-    if (psName && (!PHOTOGRAPHER.name || /^摄影师 /.test(PHOTOGRAPHER.name))) PHOTOGRAPHER.name = psName;
-    else if (!PHOTOGRAPHER.name && /^摄影师 /.test(PHOTOGRAPHER.name || '')) PHOTOGRAPHER.name = '';
-    saveCache();
-    syncClassificationCache();
-    rebuild();
-    state.sort = (detailCount || PHOTOS.some(function (p) { return p.uploaded || p.date; })) ? 'uploaded_desc' : 'views_desc';
-    $('fSort').value = state.sort;
-    renderHero(); fillSelects(); apply();
-    loadBadgeCategories();
-    loadPhotoCategory('128');
-    loadPhotoCategory('64');
-    loadOfficialClassification();
-    spotInit();
-    firstRender = false;
-    document.body.classList.add('settled');
-    $('boot').classList.add('hidden');
-    updateStrip();
-    if (detailCount) toast('已加载本地缓存：' + detailCount + ' 张详情');
-    if (!phInfoDone) loadPhotographerInfo(0); // 主页早前失败时的兜底重试
-    probeCoverFromIframe().then(function (url) {
-      if (url) { PHOTOGRAPHER.cover = url; PHOTOGRAPHER.coverKind = 'cover'; saveCache(); renderHero(); }
-    });
-  } catch (e) {
-    var code = String((e && e.code) || (e && e.message) || e);
-    if (code === 'cookie-overflow') {
-      var cleanedN = cookieGuardLast && cookieGuardLast.ok ? cookieGuardLast.removed : 0;
-      var hint = cleanedN > 0
-        ? '已自动清理 ' + cleanedN + ' 项 Cookie，但仍超出请求头上限。'
-        : '自动清理未能减少 Cookie（相关 Cookie 可能由浏览器以 HttpOnly 方式保存）。';
-      bootError('统计台本地 Cookie 已超出 JetPhotos 请求头上限（HTTP 400），不是网络问题。' + hint + '自动清理只删除站点 Cookie，不影响统计台本地缓存；请在浏览器站点设置中清除 jetphotos.com 的 Cookie 后点击“重试”（会同时清除本地缓存，可先在菜单导出离线快照），或改用无痕窗口打开。');
-    } else {
-      bootError('无法读取 JetPhotos 数据（' + code + '）。请确认网络正常后重试；若持续失败，可能是触发了临时访问限制，等几分钟再试。');
-    }
-  }
+  // 渐进式加载：第 1 页到达即进入 UI，其余页在后台继续抓并逐批节流刷新
+  baseScan = { pages: 0, loaded: 0, err: '', entered: false, firstHtml: '', rows: [] };
+  runBaseScan(1, null);
 }
 $('bootRetry').addEventListener('click', function () {
   $('bootRetry').hidden = true;
