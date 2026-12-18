@@ -2017,7 +2017,7 @@ function nameLike(s) {
   if (!t || t.length < 2 || t.length > 50) return '';
   if (/^\d+$/.test(t)) return '';
   if (/\bjetphotos\b/i.test(t)) return '';
-  if (/^(photo stats?|photo statistics|photographer|photographers|photos|aviation photos?|home|log ?in|register|search|members)$/i.test(t)) return '';
+  if (/^(photo stats?|photo statistics|photo results?|photo search|search results|photo gallery|gallery|photographer|photographers|photos|aviation photos?|home|log ?in|register|search|members)$/i.test(t)) return '';
   return t;
 }
 function pickCover(d) {
@@ -2049,6 +2049,9 @@ function parsePhotographer(html) {
     var d = new DOMParser().parseFromString(html, 'text/html');
     var cands = [];
     function push(v) { if (v) cands.push(v); }
+    // 新版主页标题固定为「<名字> aviation photos on JetPhotos」，直接取第一段最可靠
+    var tm = (d.title || '').match(/^(.+?)\s+aviation photos on JetPhotos/i);
+    if (tm) push(tm[1]);
     d.querySelectorAll('meta[property="og:title"],meta[name="twitter:title"]').forEach(function (m) { push(m.getAttribute('content')); });
     d.querySelectorAll('h1,h2').forEach(function (h) { push(h.textContent); });
     d.querySelectorAll('[class*="photographer"],[class*="profile"],[class*="member"],[class*="user"]').forEach(function (el) {
@@ -4524,7 +4527,10 @@ $('resetBtn').addEventListener('click', resetAll);
 if ($('heroBadges')) $('heroBadges').addEventListener('click', function (e) {
   var b = e.target.closest('.hero-badge');
   if (!b) return;
-  setFilter('badge', b.getAttribute('data-slug'));
+  var slug = b.getAttribute('data-slug');
+  // toggle：再点已选中的徽章 = 取消该筛选（高亮随之消失）
+  if (state.badge === slug) { setFilter('badge', ''); return; }
+  setFilter('badge', slug);
   scrollToGallery();
 });
 
@@ -5881,8 +5887,9 @@ async function init() {
     if (!BASE.length) { bootError('未找到该摄影师的照片。请检查 ID 是否正确，或稍后重试（可能触发了 JetPhotos 的临时访问限制）。'); return; }
     var psName = '';
     try { psName = parsePhotographer(ps.html).name || ''; } catch (e) {}
-    if (psName) PHOTOGRAPHER.name = psName;
-    else if (/^摄影师 /.test(PHOTOGRAPHER.name || '')) PHOTOGRAPHER.name = '';
+    // 列表页只是兜底名字来源：主页（并行抓取）可能已写入真名，不要反向覆盖
+    if (psName && (!PHOTOGRAPHER.name || /^摄影师 /.test(PHOTOGRAPHER.name))) PHOTOGRAPHER.name = psName;
+    else if (!PHOTOGRAPHER.name && /^摄影师 /.test(PHOTOGRAPHER.name || '')) PHOTOGRAPHER.name = '';
     saveCache();
     syncClassificationCache();
     rebuild();
