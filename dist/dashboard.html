@@ -5830,6 +5830,39 @@ function probeCoverFromIframe() {
   });
 }
 var phInfoDone = false;
+/* 2026-12 改版后主页只在「登录用户看自己」时才渲染 Acceptance ratio（OwnProfileCover 区的
+   AcceptanceRatioStat 组件），该组件的数据源是同源接口 /api/photographer/<id>/acceptance-ratio
+   （需登录态，返回百分数数值，站点用 toFixed(2)+'%' 显示）。统计台跑在用户自己的登录会话里，
+   直接调同一接口拿真实通过率；失败（匿名 403 / 非本人）则静默保留旧缓存值。 */
+async function loadAcceptRatio(attempt) {
+  try {
+    var txt = await fetchDoc('/api/photographer/' + encodeURIComponent(ID) + '/acceptance-ratio');
+    var v = null, j = null;
+    try { j = JSON.parse(txt); } catch (e) {}
+    if (typeof j === 'number' && isFinite(j)) v = j;
+    else if (typeof j === 'string' && j !== '' && isFinite(+j)) v = +j;
+    else if (j && typeof j === 'object') {
+      var keys = Object.keys(j);
+      for (var i = 0; i < keys.length && v === null; i++) {
+        if (/ratio|value|accept|percent/i.test(keys[i]) && typeof j[keys[i]] === 'number' && isFinite(j[keys[i]])) v = j[keys[i]];
+      }
+      for (var k = 0; k < keys.length && v === null; k++) {
+        if (typeof j[keys[k]] === 'number' && isFinite(j[keys[k]])) v = j[keys[k]];
+      }
+    }
+    if (v === null) { var nm = String(txt).match(/-?\d+(?:\.\d+)?/); if (nm) v = +nm[0]; }
+    if (v !== null && v >= 0 && v <= 100) {
+      var s = v.toFixed(2) + '%';
+      if (s !== PHOTOGRAPHER.acceptRatio) {
+        PHOTOGRAPHER.acceptRatio = s;
+        saveCache();
+        if (PHOTOS.length) renderHero();
+      }
+    }
+  } catch (e) {
+    if (attempt < 1 && e && e.retry) setTimeout(function () { loadAcceptRatio(attempt + 1); }, 3000);
+  }
+}
 function loadPhotographerInfo(attempt) {
   loadDoc('/photographer/' + encodeURIComponent(ID)).then(function (phHtml) {
     phInfoDone = true;
@@ -5842,6 +5875,8 @@ function loadPhotographerInfo(attempt) {
     if (ph.badges && ph.badges.length && JSON.stringify(ph.badges) !== JSON.stringify(PHOTOGRAPHER.badges)) { PHOTOGRAPHER.badges = ph.badges; computeBadgeFlags(); changed = true; }
     // 徽章优先：主页一到手就开跑徽章分类 ID 列表，不等照片列表扫描结束
     if (ph.badges && ph.badges.length) loadBadgeCategories();
+    // 通过率：主页正文已无此字段，改走 acceptance-ratio 接口（需本人登录态）
+    loadAcceptRatio(0);
     if (changed) { saveCache(); if (PHOTOS.length) renderHero(); }
   }).catch(function () {
     // 被限流/拦截时稍后重试，避免一直停留在「摄影师 ID」
