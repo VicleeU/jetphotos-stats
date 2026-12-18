@@ -32,6 +32,25 @@ function detectId() {
   }
   return '';
 }
+/* 登录态自检：新版 JetPhotos 头部导航在登录后会带登录用户自己的主页链接
+   （/photographer/<id>）；匿名头部只有「Log in」，没有摄影师链接，不会误判。 */
+function detectSelfId() {
+  var scope = document.querySelector('header') || document.querySelector('[role="banner"]');
+  if (!scope) return '';
+  var a = scope.querySelector('a[href*="/photographer/"]');
+  var m = a ? (a.getAttribute('href') || '').match(/\/photographer\/(\d+)/) : null;
+  return m ? m[1] : '';
+}
+/* 兜底：/settings 需登录（匿名会被重定向到 /login），登录态下从页面 HTML 抓自己的主页链接 */
+function fetchSelfId() {
+  return fetch('/settings', { credentials: 'include', redirect: 'follow' }).then(function (r) {
+    if (!r.ok || /\/login(\?|$)/.test(r.url || '')) return '';
+    return r.text().then(function (html) {
+      var m = html.match(/href="\/photographer\/(\d+)"/);
+      return m ? m[1] : '';
+    });
+  }).catch(function () { return ''; });
+}
 function parseInput(s) {
   s = (s || '').trim();
   var m = s.match(/photographer\/(\d+)/) || s.match(/photog_id=(\d+)/) || s.match(/^(\d{2,9})$/);
@@ -197,6 +216,36 @@ function openPanel() {
     err.textContent = '已检测到当前页面摄影师：' + detected;
     err.className = 'jpst-err ok';
   }
+  /* 登录用户优先：头部导航里能拿到自己主页链接时，默认统计自己（覆盖页面摄影师）。
+     SPA 头部可能晚渲染，先立即探测，失败后短轮询重试，再不行走 /settings 兜底。 */
+  (function () {
+    var myPanel = panel;
+    var baseVal = input.value;
+    function applySelf(sid) {
+      if (!sid || panel !== myPanel || !myPanel) return true;
+      // 用户已手动输入其他编号（既不是初始值也不是页面摄影师）时不打扰
+      if (/^\d{2,9}$/.test(input.value) && input.value !== baseVal && input.value !== detected) return true;
+      input.value = sid;
+      err.textContent = '已登录 · 已自动载入你的摄影师编号：' + sid;
+      err.className = 'jpst-err ok';
+      return true;
+    }
+    var sid = detectSelfId();
+    if (sid) { applySelf(sid); return; }
+    var tries = 0;
+    var timer = setInterval(function () {
+      tries++;
+      if (!panel || panel !== myPanel) { clearInterval(timer); return; }
+      var s2 = detectSelfId();
+      if (s2) { clearInterval(timer); applySelf(s2); return; }
+      if (tries === 2) {
+        fetchSelfId().then(function (s3) {
+          if (s3 && panel === myPanel) { clearInterval(timer); applySelf(s3); }
+        });
+      }
+      if (tries >= 8) clearInterval(timer);
+    }, 900);
+  })();
   panel.querySelector('.jpst-x').addEventListener('click', closePanel);
   function go() {
     var id = parseInput(input.value);

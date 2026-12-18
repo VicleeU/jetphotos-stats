@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.9.15 — 2026-12-18
+
+- The landing panel now defaults to the logged-in viewer's own photographer ID instead of the ID scraped from page content links. Detection reads the logged-in user's profile link from the new site's header navigation (present only when signed in; the anonymous header has no photographer links), retries briefly while SPA headers finish rendering, and falls back to scraping `/settings` (login-gated, redirects to `/login` when anonymous). Page-photographer detection and saved/last ID remain as fallbacks, and a manually edited input is never overwritten.
+
 ## 2.9.14 — 2026-12-18
 
 - Fixed the accept ratio staying frozen at an old value (e.g. 93.00% while the real ratio was 93.04%): the rewritten JetPhotos site no longer renders the accept ratio on photographer profiles, so the value scraped under the old design was never refreshed. The dashboard now calls the same-origin endpoint `/api/photographer/<id>/acceptance-ratio` (the same one the site's own profile widget uses, available when the viewer is the photographer) after the profile page loads and stores the fresh value; if the endpoint is unavailable (anonymous or not the owner), the previous value is kept as-is.
