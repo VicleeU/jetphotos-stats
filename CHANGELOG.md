@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.9.12 — 2026-12-18
+
+- Badges are now fetched with priority: the photographer profile page (which carries the badge list) loads in parallel with the photo-list scan instead of after it, and the per-badge category ID lists start the moment the profile arrives — badge filters unlock several seconds earlier. A profile fetch that failed during the scan is retried once when the scan finishes.
+
 ## 2.9.11 — 2026-12-18
 
 - Fixed the dashboard after JetPhotos' site rewrite (Next.js): the old `/members/photostats.php` table endpoint is gone (404), so the full photo list now comes from the new search route — `/search?photographer-group=photographer;<ID>&sort-order=0&page=N` — parsed from the `div[data-photo]` result cards. Pagination auto-advances every 30 photos until exhausted.

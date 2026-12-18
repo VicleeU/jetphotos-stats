@@ -5820,8 +5820,10 @@ function probeCoverFromIframe() {
     document.body.appendChild(f);
   });
 }
+var phInfoDone = false;
 function loadPhotographerInfo(attempt) {
   loadDoc('/photographer/' + encodeURIComponent(ID)).then(function (phHtml) {
+    phInfoDone = true;
     var ph = parsePhotographer(phHtml);
     var changed = false;
     if (ph.name && ph.name !== PHOTOGRAPHER.name) { PHOTOGRAPHER.name = ph.name; changed = true; }
@@ -5829,8 +5831,9 @@ function loadPhotographerInfo(attempt) {
     if (ph.firstUpload && ph.firstUpload !== PHOTOGRAPHER.firstUpload) { PHOTOGRAPHER.firstUpload = ph.firstUpload; changed = true; }
     if (ph.acceptRatio && ph.acceptRatio !== PHOTOGRAPHER.acceptRatio) { PHOTOGRAPHER.acceptRatio = ph.acceptRatio; changed = true; }
     if (ph.badges && ph.badges.length && JSON.stringify(ph.badges) !== JSON.stringify(PHOTOGRAPHER.badges)) { PHOTOGRAPHER.badges = ph.badges; computeBadgeFlags(); changed = true; }
+    // 徽章优先：主页一到手就开跑徽章分类 ID 列表，不等照片列表扫描结束
     if (ph.badges && ph.badges.length) loadBadgeCategories();
-    if (changed) { saveCache(); renderHero(); }
+    if (changed) { saveCache(); if (PHOTOS.length) renderHero(); }
   }).catch(function () {
     // 被限流/拦截时稍后重试，避免一直停留在「摄影师 ID」
     if (attempt < 2) setTimeout(function () { loadPhotographerInfo(attempt + 1); }, 3000 + attempt * 4000);
@@ -5862,6 +5865,8 @@ async function init() {
   }
   loadCache();
   try { cookieGuardClean(); } catch (e) {}
+  // 徽章优先：主页（含徽章列表）与照片列表并行抓取，主页一到手徽章分类立即开跑
+  loadPhotographerInfo(0);
   $('bootStatus').textContent = '读取全量照片列表…';
   try {
     var ps = await fetchAllStats(function (n, pg) {
@@ -5891,7 +5896,7 @@ async function init() {
     $('boot').classList.add('hidden');
     updateStrip();
     if (detailCount) toast('已加载本地缓存：' + detailCount + ' 张详情');
-    loadPhotographerInfo(0);
+    if (!phInfoDone) loadPhotographerInfo(0); // 主页早前失败时的兜底重试
     probeCoverFromIframe().then(function (url) {
       if (url) { PHOTOGRAPHER.cover = url; PHOTOGRAPHER.coverKind = 'cover'; saveCache(); renderHero(); }
     });
