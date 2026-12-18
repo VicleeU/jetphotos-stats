@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.9.11 — 2026-12-18
+
+- Fixed the dashboard after JetPhotos' site rewrite (Next.js): the old `/members/photostats.php` table endpoint is gone (404), so the full photo list now comes from the new search route — `/search?photographer-group=photographer;<ID>&sort-order=0&page=N` — parsed from the `div[data-photo]` result cards. Pagination auto-advances every 30 photos until exhausted.
+- Search cards carry far more data than the old stats table: each row now arrives with registration, aircraft, airline, serial number, photo date, accepted date, likes, views, comments and airport/country — so the timeline (shot/upload), airport and country stats unlock without any deep fetch.
+- Genre and category classification moved off the dead `/showphotos.php` and `/photographer/<id>/photos/category/<cid>` routes onto the new search filters (`&genre=2` for military, `&category=<cid>` for badges/categories), following the search pager up to 400 pages.
+- Photo detail parsing updated for the new markup: main photo via `cdn.jetphotos.com/full/` or og:image, `li` info items, h3/h4 stat pairs (Views/Likes/Photo Date/Accepted), `Camera` span with the `body | lens` pipe convention, Notes as a sibling span, badges matched anywhere on the page, and the photographer name taken from the page title (the header nav now contains the logged-in user's profile link).
+- Photographer profile parsing updated: badges are matched by their `/assets/img/badges/badge-*.svg` icon (the old `.badges__badgeImg` class is gone), and "First photo upload" is read from the new `Dec 2025` format. The acceptance-ratio line no longer exists on the site and is simply omitted when missing.
+- Award flags (EP/PW/SC/PC) are no longer present anywhere in the list data; award-related badge heuristics fall back gracefully until a deep fetch supplies per-photo badges.
+
 ## 2.9.10 — 2026-12-17
 
 - Added a client-side JetPhotos Cookie guard for the upstream browser runtime. On dashboard start and after hidden-iframe page loads it deletes known ad/tracking cookies visible to the page (`_gd<ts>_33acrossId`, `_33across*`, `_ga*`, `_fbp`, etc.), and when visible cookies exceed a 6 KB budget it evicts the largest non-whitelisted ones while protecting `JPSESSID`, `cf_clearance` and `__cf_bm`. Inside the `srcdoc` dashboard iframe it operates on the same-origin parent document, so it works for userscript, bookmarklet and desktop-hosted engines alike.
